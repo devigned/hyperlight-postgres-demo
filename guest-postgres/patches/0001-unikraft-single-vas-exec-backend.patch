@@ -1,0 +1,777 @@
+diff --git a/src/backend/access/transam/parallel.c b/src/backend/access/transam/parallel.c
+index d0ad0bd..dfbd43b 100644
+--- a/src/backend/access/transam/parallel.c
++++ b/src/backend/access/transam/parallel.c
+@@ -734,6 +734,10 @@ WaitForParallelWorkersToAttach(ParallelContext *pcxt)
+ 					pcxt->known_attached_workers[i] = true;
+ 					++pcxt->nknown_attached_workers;
+ 				}
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++				else
++					UnikraftCoopYield();
++#endif
+ 			}
+ 			else if (status == BGWH_STOPPED)
+ 			{
+@@ -759,9 +763,15 @@ WaitForParallelWorkersToAttach(ParallelContext *pcxt)
+ 				 * might also get set for some other reason, but if so we'll
+ 				 * just end up waiting for the same worker again.
+ 				 */
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++				rc = WaitLatch(MyLatch,
++							   WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
++							   5, WAIT_EVENT_BGWORKER_STARTUP);
++#else
+ 				rc = WaitLatch(MyLatch,
+ 							   WL_LATCH_SET | WL_EXIT_ON_PM_DEATH,
+ 							   -1, WAIT_EVENT_BGWORKER_STARTUP);
++#endif
+ 
+ 				if (rc & WL_LATCH_SET)
+ 					ResetLatch(MyLatch);
+diff --git a/src/backend/executor/execParallel.c b/src/backend/executor/execParallel.c
+index 8c53d18..f67e59d 100644
+--- a/src/backend/executor/execParallel.c
++++ b/src/backend/executor/execParallel.c
+@@ -893,6 +893,16 @@ ExecParallelCreateReaders(ParallelExecutorInfo *pei)
+ 							  pei->pcxt->worker[i].bgwhandle);
+ 			pei->reader[i] = CreateTupleQueueReader(pei->tqueue[i]);
+ 		}
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++		/*
++		 * Under Unikraft's cooperative scheduler (schedcoop), wait until the
++		 * launched parallel workers have completed vfork+execve and attached
++		 * so the leader does not monopolize CPU 0 and drain the scan before
++		 * parked APs steal the workers.
++		 */
++		if (getenv("PG_UNIKRAFT_GUEST") != NULL)
++			WaitForParallelWorkersToAttach(pei->pcxt);
++#endif
+ 	}
+ }
+ 
+diff --git a/src/backend/main/main.c b/src/backend/main/main.c
+index f14fb7c..f6bc3b8 100644
+--- a/src/backend/main/main.c
++++ b/src/backend/main/main.c
+@@ -380,6 +380,14 @@ help(const char *progname)
+ static void
+ check_root(const char *progname)
+ {
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++	/*
++	 * Unikraft runs a single-user micro-VM sandbox as UID 0; there is no
++	 * multi-user host privilege boundary inside the guest kernel.
++	 */
++	if (getenv("PG_UNIKRAFT_GUEST") != NULL)
++		return;
++#endif
+ #ifndef WIN32
+ 	if (geteuid() == 0)
+ 	{
+diff --git a/src/backend/port/sysv_shmem.c b/src/backend/port/sysv_shmem.c
+index 362a37d..8f891c8 100644
+--- a/src/backend/port/sysv_shmem.c
++++ b/src/backend/port/sysv_shmem.c
+@@ -94,6 +94,7 @@ typedef enum
+ unsigned long UsedShmemSegID = 0;
+ void	   *UsedShmemSegAddr = NULL;
+ 
++#ifndef PG_UNIKRAFT_SINGLE_VAS
+ static Size AnonymousShmemSize;
+ static void *AnonymousShmem = NULL;
+ 
+@@ -452,6 +453,7 @@ PGSharedMemoryAttach(IpcMemoryId shmId,
+ 	 */
+ 	return shmStat.shm_nattch == 0 ? SHMSTATE_UNATTACHED : SHMSTATE_ATTACHED;
+ }
++#endif							/* !PG_UNIKRAFT_SINGLE_VAS */
+ 
+ /*
+  * Identify the huge page size to use, and compute the related mmap flags.
+@@ -588,6 +590,126 @@ check_huge_page_size(int *newval, void **extra, GucSource source)
+ 	return true;
+ }
+ 
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++
++static Size UnikraftShmemSize = 0;
++static void *UnikraftShmemBase = NULL;
++
++static void
++UnikraftShmemRelease(int status, Datum arg)
++{
++	PGShmemHeader *hdr;
++
++	if (IsUnderPostmaster || UnikraftShmemBase == NULL)
++		return;
++
++	hdr = (PGShmemHeader *) UnikraftShmemBase;
++	if (hdr->unikraft_dsm_arena != NULL)
++	{
++		unikraft_dsm_arena_destroy(hdr->unikraft_dsm_arena);
++		hdr->unikraft_dsm_arena = NULL;
++	}
++	if (munmap(UnikraftShmemBase, UnikraftShmemSize) < 0)
++		elog(LOG, "munmap(%p, %zu) failed: %m",
++			 UnikraftShmemBase, UnikraftShmemSize);
++	UnikraftShmemBase = NULL;
++	UnikraftShmemSize = 0;
++}
++
++bool
++PGSharedMemoryIsInUse(unsigned long id1, unsigned long id2)
++{
++	return false;
++}
++
++PGShmemHeader *
++PGSharedMemoryCreate(Size size, PGShmemHeader **shim)
++{
++	struct stat statbuf;
++	void	   *memAddress;
++	PGShmemHeader *hdr;
++	char		lockline[64];
++
++	if (stat(DataDir, &statbuf) < 0)
++		ereport(FATAL,
++				(errcode_for_file_access(),
++				 errmsg("could not stat data directory \"%s\": %m",
++						DataDir)));
++
++	Assert(size > MAXALIGN(sizeof(PGShmemHeader)));
++
++	SetConfigOption("huge_pages_status", "off",
++					PGC_INTERNAL, PGC_S_DYNAMIC_DEFAULT);
++
++	memAddress = mmap(NULL, size, PROT_READ | PROT_WRITE,
++					  MAP_SHARED | MAP_ANONYMOUS, -1, 0);
++	if (memAddress == MAP_FAILED)
++		ereport(FATAL,
++				(errmsg("could not map single-VAS shared memory (%zu bytes): %m",
++						size)));
++
++	UnikraftShmemBase = memAddress;
++	UnikraftShmemSize = size;
++	on_shmem_exit(UnikraftShmemRelease, (Datum) 0);
++
++	hdr = (PGShmemHeader *) memAddress;
++	hdr->creatorPID = getpid();
++	hdr->magic = PGShmemMagic;
++	hdr->dsm_control = 0;
++	hdr->unikraft_dsm_arena = unikraft_dsm_arena_create();
++	hdr->device = statbuf.st_dev;
++	hdr->inode = statbuf.st_ino;
++	hdr->totalsize = size;
++	hdr->freeoffset = MAXALIGN(sizeof(PGShmemHeader));
++	*shim = hdr;
++
++	UsedShmemSegAddr = memAddress;
++	UsedShmemSegID = (unsigned long) statbuf.st_ino;
++
++	snprintf(lockline, sizeof(lockline), "%9lu %9lu",
++			 UsedShmemSegID, (unsigned long) 1);
++	AddToDataDirLockFile(LOCK_FILE_LINE_SHMEM_KEY, lockline);
++
++	return hdr;
++}
++
++#ifdef EXEC_BACKEND
++void
++PGSharedMemoryReAttach(void)
++{
++	PGShmemHeader *hdr;
++
++	Assert(UsedShmemSegAddr != NULL);
++	Assert(IsUnderPostmaster);
++
++	hdr = (PGShmemHeader *) UsedShmemSegAddr;
++	if (hdr->magic != PGShmemMagic)
++		elog(FATAL, "single-VAS shared memory header magic mismatch at %p",
++			 UsedShmemSegAddr);
++
++	unikraft_dsm_arena_attach(hdr->unikraft_dsm_arena);
++	dsm_set_control_handle(hdr->dsm_control);
++}
++
++void
++PGSharedMemoryNoReAttach(void)
++{
++	Assert(UsedShmemSegAddr != NULL);
++	Assert(IsUnderPostmaster);
++
++	UsedShmemSegAddr = NULL;
++	UsedShmemSegID = 0;
++}
++#endif							/* EXEC_BACKEND */
++
++void
++PGSharedMemoryDetach(void)
++{
++	UsedShmemSegAddr = NULL;
++}
++
++#else							/* !PG_UNIKRAFT_SINGLE_VAS */
++
+ /*
+  * Creates an anonymous mmap()ed shared memory segment.
+  *
+@@ -989,3 +1111,5 @@ PGSharedMemoryDetach(void)
+ 		AnonymousShmem = NULL;
+ 	}
+ }
++
++#endif							/* !PG_UNIKRAFT_SINGLE_VAS */
+diff --git a/src/backend/postmaster/launch_backend.c b/src/backend/postmaster/launch_backend.c
+index d23aed2..69dfb28 100644
+--- a/src/backend/postmaster/launch_backend.c
++++ b/src/backend/postmaster/launch_backend.c
+@@ -373,6 +373,27 @@ internal_forkexec(const char *child_kind, char *startup_data, size_t startup_dat
+ 	argv[3] = NULL;
+ 
+ 	/* Fire off execv in child */
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++	/*
++	 * Unikraft executes in a single virtual address space (kernel_vas) where
++	 * fork() without CLONE_VM is unsupported, while vfork() + execve() of PIE
++	 * binaries is supported across SMP vCPUs.  Never mutate parent heap or
++	 * globals between vfork() and execv()/_exit().
++	 */
++	{
++		sigset_t	save_mask;
++
++		fflush(NULL);
++		sigprocmask(SIG_SETMASK, &BlockSig, &save_mask);
++		pid = vfork();
++		if (pid == 0)
++		{
++			execv(postgres_exec_path, argv);
++			_exit(1);
++		}
++		sigprocmask(SIG_SETMASK, &save_mask, NULL);
++	}
++#else
+ 	if ((pid = fork_process()) == 0)
+ 	{
+ 		if (execv(postgres_exec_path, argv) < 0)
+@@ -384,6 +405,7 @@ internal_forkexec(const char *child_kind, char *startup_data, size_t startup_dat
+ 			exit(1);
+ 		}
+ 	}
++#endif
+ 
+ 	return pid;					/* Parent returns pid, or -1 on fork failure */
+ }
+diff --git a/src/backend/storage/ipc/dsm_impl.c b/src/backend/storage/ipc/dsm_impl.c
+index 8dd669e..ebd95f8 100644
+--- a/src/backend/storage/ipc/dsm_impl.c
++++ b/src/backend/storage/ipc/dsm_impl.c
+@@ -66,9 +66,14 @@
+ #include "postmaster/postmaster.h"
+ #include "storage/dsm_impl.h"
+ #include "storage/fd.h"
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++#include "storage/pg_shmem.h"
++#include "storage/spin.h"
++#endif
+ #include "utils/guc.h"
+ #include "utils/memutils.h"
+ 
++#ifndef PG_UNIKRAFT_SINGLE_VAS
+ #ifdef USE_DSM_POSIX
+ static bool dsm_impl_posix(dsm_op op, dsm_handle handle, Size request_size,
+ 						   void **impl_private, void **mapped_address,
+@@ -91,6 +96,7 @@ static bool dsm_impl_mmap(dsm_op op, dsm_handle handle, Size request_size,
+ 						  Size *mapped_size, int elevel);
+ #endif
+ static int	errcode_for_dynamic_shared_memory(void);
++#endif							/* !PG_UNIKRAFT_SINGLE_VAS */
+ 
+ const struct config_enum_entry dynamic_shared_memory_options[] = {
+ #ifdef USE_DSM_POSIX
+@@ -155,6 +161,294 @@ int			min_dynamic_shared_memory;
+  * silently return false.
+  *-----
+  */
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++#define UNIKRAFT_DSM_MAGIC		0x554b4453U
++#define UNIKRAFT_DSM_PAGE_SIZE	((Size) 16384)
++#define UNIKRAFT_DSM_MAX_PAGES	16384
++#define UNIKRAFT_DSM_MAX_SLOTS	512
++#define UNIKRAFT_DSM_DEFAULT_MB	64
++
++typedef struct UnikraftDsmSlot
++{
++	dsm_handle	handle;
++	uint32		first_page;
++	uint32		npages;
++	bool		in_use;
++} UnikraftDsmSlot;
++
++typedef struct UnikraftDsmArena
++{
++	uint32		magic;
++	slock_t		lock;
++	Size		arena_bytes;
++	uint32		total_pages;
++	uint32		header_pages;
++	uint8		page_used[UNIKRAFT_DSM_MAX_PAGES / 8];
++	UnikraftDsmSlot slots[UNIKRAFT_DSM_MAX_SLOTS];
++} UnikraftDsmArena;
++
++static UnikraftDsmArena *unikraft_dsm_arena_ptr = NULL;
++
++static inline bool
++unikraft_dsm_page_is_used(const UnikraftDsmArena *arena, uint32 p)
++{
++	return (arena->page_used[p >> 3] & (uint8) (1U << (p & 7))) != 0;
++}
++
++static inline void
++unikraft_dsm_page_set(UnikraftDsmArena *arena, uint32 p, bool used)
++{
++	if (used)
++		arena->page_used[p >> 3] |= (uint8) (1U << (p & 7));
++	else
++		arena->page_used[p >> 3] &= (uint8) ~(1U << (p & 7));
++}
++
++void *
++unikraft_dsm_arena_create(void)
++{
++	const char *env_mb;
++	unsigned long mb = UNIKRAFT_DSM_DEFAULT_MB;
++	Size		arena_bytes;
++	void	   *base;
++	UnikraftDsmArena *arena;
++	uint32		p;
++
++	env_mb = getenv("PG_UNIKRAFT_DSM_MB");
++	if (env_mb != NULL && *env_mb != '\0')
++	{
++		unsigned long parsed = strtoul(env_mb, NULL, 10);
++
++		if (parsed >= 8 && parsed <= 256)
++			mb = parsed;
++	}
++
++	arena_bytes = (Size) mb * 1024UL * 1024UL;
++	base = mmap(NULL, arena_bytes, PROT_READ | PROT_WRITE,
++				MAP_SHARED | MAP_ANONYMOUS, -1, 0);
++	if (base == MAP_FAILED)
++		ereport(FATAL,
++				(errmsg("could not map single-VAS DSM arena (%zu bytes): %m",
++						arena_bytes)));
++
++	arena = (UnikraftDsmArena *) base;
++	memset(arena, 0, sizeof(*arena));
++	arena->magic = UNIKRAFT_DSM_MAGIC;
++	SpinLockInit(&arena->lock);
++	arena->arena_bytes = arena_bytes;
++	arena->total_pages = (uint32) (arena_bytes / UNIKRAFT_DSM_PAGE_SIZE);
++	arena->header_pages = (uint32) ((sizeof(UnikraftDsmArena) +
++									 UNIKRAFT_DSM_PAGE_SIZE - 1) /
++									UNIKRAFT_DSM_PAGE_SIZE);
++	for (p = 0; p < arena->header_pages; p++)
++		unikraft_dsm_page_set(arena, p, true);
++
++	unikraft_dsm_arena_ptr = arena;
++	return arena;
++}
++
++void
++unikraft_dsm_arena_attach(void *arena_addr)
++{
++	UnikraftDsmArena *arena = (UnikraftDsmArena *) arena_addr;
++
++	if (arena == NULL || arena->magic != UNIKRAFT_DSM_MAGIC)
++		elog(FATAL, "invalid single-VAS DSM arena at %p", arena_addr);
++
++	unikraft_dsm_arena_ptr = arena;
++}
++
++void
++unikraft_dsm_arena_destroy(void *arena_addr)
++{
++	UnikraftDsmArena *arena = (UnikraftDsmArena *) arena_addr;
++	Size		arena_bytes;
++
++	if (arena == NULL || arena->magic != UNIKRAFT_DSM_MAGIC)
++		return;
++
++	arena_bytes = arena->arena_bytes;
++	arena->magic = 0;
++	if (munmap(arena, arena_bytes) < 0)
++		elog(LOG, "munmap(%p, %zu) failed: %m", arena, arena_bytes);
++	if (unikraft_dsm_arena_ptr == arena)
++		unikraft_dsm_arena_ptr = NULL;
++}
++
++static bool
++dsm_impl_unikraft(dsm_op op, dsm_handle handle, Size request_size,
++				  void **impl_private, void **mapped_address,
++				  Size *mapped_size, int elevel)
++{
++	UnikraftDsmArena *arena = unikraft_dsm_arena_ptr;
++	uint32		i;
++
++	if (arena == NULL || arena->magic != UNIKRAFT_DSM_MAGIC)
++	{
++		ereport(elevel,
++				(errcode(ERRCODE_INTERNAL_ERROR),
++				 errmsg("single-VAS DSM arena is not initialized")));
++		return false;
++	}
++
++	if (op == DSM_OP_DETACH)
++	{
++		*mapped_address = NULL;
++		*mapped_size = 0;
++		return true;
++	}
++
++	if (op == DSM_OP_DESTROY)
++	{
++		SpinLockAcquire(&arena->lock);
++		for (i = 0; i < UNIKRAFT_DSM_MAX_SLOTS; i++)
++		{
++			if (arena->slots[i].in_use && arena->slots[i].handle == handle)
++			{
++				uint32		p;
++				uint32		end = arena->slots[i].first_page + arena->slots[i].npages;
++
++				for (p = arena->slots[i].first_page; p < end; p++)
++					unikraft_dsm_page_set(arena, p, false);
++				arena->slots[i].in_use = false;
++				break;
++			}
++		}
++		SpinLockRelease(&arena->lock);
++		*mapped_address = NULL;
++		*mapped_size = 0;
++		return true;
++	}
++
++	if (op == DSM_OP_ATTACH)
++	{
++		void	   *addr = NULL;
++		Size		sz = 0;
++
++		SpinLockAcquire(&arena->lock);
++		for (i = 0; i < UNIKRAFT_DSM_MAX_SLOTS; i++)
++		{
++			if (arena->slots[i].in_use && arena->slots[i].handle == handle)
++			{
++				addr = (char *) arena +
++					(Size) arena->slots[i].first_page * UNIKRAFT_DSM_PAGE_SIZE;
++				sz = (Size) arena->slots[i].npages * UNIKRAFT_DSM_PAGE_SIZE;
++				break;
++			}
++		}
++		SpinLockRelease(&arena->lock);
++
++		if (addr == NULL)
++		{
++			ereport(elevel,
++					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
++					 errmsg("could not attach single-VAS DSM segment %u",
++							handle)));
++			return false;
++		}
++		*mapped_address = addr;
++		*mapped_size = sz;
++		return true;
++	}
++
++	if (op == DSM_OP_CREATE)
++	{
++		uint32		need_pages;
++		int			free_slot = -1;
++		uint32		run_start = 0;
++		uint32		run_len = 0;
++		uint32		p;
++		void	   *addr;
++		Size		aligned_bytes;
++
++		if (request_size > arena->arena_bytes)
++		{
++			ereport(elevel,
++					(errcode(ERRCODE_OUT_OF_MEMORY),
++					 errmsg("out of memory in single-VAS DSM arena (%zu bytes requested)",
++							request_size)));
++			return false;
++		}
++
++		need_pages = (uint32) ((request_size / UNIKRAFT_DSM_PAGE_SIZE) +
++							   ((request_size % UNIKRAFT_DSM_PAGE_SIZE) != 0 ? 1 : 0));
++		if (need_pages == 0)
++			need_pages = 1;
++
++		SpinLockAcquire(&arena->lock);
++		for (i = 0; i < UNIKRAFT_DSM_MAX_SLOTS; i++)
++		{
++			if (arena->slots[i].in_use)
++			{
++				if (arena->slots[i].handle == handle)
++				{
++					SpinLockRelease(&arena->lock);
++					return false;
++				}
++			}
++			else if (free_slot < 0)
++			{
++				free_slot = (int) i;
++			}
++		}
++
++		if (free_slot < 0)
++		{
++			SpinLockRelease(&arena->lock);
++			ereport(elevel,
++					(errcode(ERRCODE_INSUFFICIENT_RESOURCES),
++					 errmsg("no free slots in single-VAS DSM arena")));
++			return false;
++		}
++
++		for (p = arena->header_pages; p < arena->total_pages; p++)
++		{
++			if (!unikraft_dsm_page_is_used(arena, p))
++			{
++				if (run_len == 0)
++					run_start = p;
++				run_len++;
++				if (run_len == need_pages)
++					break;
++			}
++			else
++			{
++				run_len = 0;
++			}
++		}
++
++		if (run_len < need_pages)
++		{
++			SpinLockRelease(&arena->lock);
++			ereport(elevel,
++					(errcode(ERRCODE_OUT_OF_MEMORY),
++					 errmsg("out of memory in single-VAS DSM arena (%zu bytes requested)",
++							request_size)));
++			return false;
++		}
++
++		for (p = run_start; p < run_start + need_pages; p++)
++			unikraft_dsm_page_set(arena, p, true);
++
++		arena->slots[free_slot].handle = handle;
++		arena->slots[free_slot].first_page = run_start;
++		arena->slots[free_slot].npages = need_pages;
++		arena->slots[free_slot].in_use = true;
++		SpinLockRelease(&arena->lock);
++
++		addr = (char *) arena + (Size) run_start * UNIKRAFT_DSM_PAGE_SIZE;
++		aligned_bytes = (Size) need_pages * UNIKRAFT_DSM_PAGE_SIZE;
++		memset(addr, 0, aligned_bytes);
++		*mapped_address = addr;
++		*mapped_size = aligned_bytes;
++		return true;
++	}
++
++	elog(ERROR, "unexpected DSM operation: %d", (int) op);
++	return false;
++}
++#endif							/* PG_UNIKRAFT_SINGLE_VAS */
++
+ bool
+ dsm_impl_op(dsm_op op, dsm_handle handle, Size request_size,
+ 			void **impl_private, void **mapped_address, Size *mapped_size,
+@@ -164,6 +458,10 @@ dsm_impl_op(dsm_op op, dsm_handle handle, Size request_size,
+ 	Assert((op != DSM_OP_CREATE && op != DSM_OP_ATTACH) ||
+ 		   (*mapped_address == NULL && *mapped_size == 0));
+ 
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++	return dsm_impl_unikraft(op, handle, request_size, impl_private,
++							 mapped_address, mapped_size, elevel);
++#else
+ 	switch (dynamic_shared_memory_type)
+ 	{
+ #ifdef USE_DSM_POSIX
+@@ -191,8 +489,10 @@ dsm_impl_op(dsm_op op, dsm_handle handle, Size request_size,
+ 				 dynamic_shared_memory_type);
+ 			return false;
+ 	}
++#endif							/* PG_UNIKRAFT_SINGLE_VAS */
+ }
+ 
++#ifndef PG_UNIKRAFT_SINGLE_VAS
+ #ifdef USE_DSM_POSIX
+ /*
+  * Operating system primitives to support POSIX shared memory.
+@@ -949,6 +1249,7 @@ dsm_impl_mmap(dsm_op op, dsm_handle handle, Size request_size,
+ 	return true;
+ }
+ #endif
++#endif							/* !PG_UNIKRAFT_SINGLE_VAS */
+ 
+ /*
+  * Implementation-specific actions that must be performed when a segment is to
+@@ -1043,6 +1344,7 @@ dsm_impl_unpin_segment(dsm_handle handle, void **impl_private)
+ 	}
+ }
+ 
++#ifndef PG_UNIKRAFT_SINGLE_VAS
+ static int
+ errcode_for_dynamic_shared_memory(void)
+ {
+@@ -1051,3 +1353,4 @@ errcode_for_dynamic_shared_memory(void)
+ 	else
+ 		return errcode_for_file_access();
+ }
++#endif							/* !PG_UNIKRAFT_SINGLE_VAS */
+diff --git a/src/backend/storage/ipc/latch.c b/src/backend/storage/ipc/latch.c
+index 2b4ded3..bb83bba 100644
+--- a/src/backend/storage/ipc/latch.c
++++ b/src/backend/storage/ipc/latch.c
+@@ -1573,9 +1573,37 @@ WaitEventSetWaitBlock(WaitEventSet *set, int cur_timeout,
+ 	WaitEvent  *cur_event;
+ 	struct epoll_event *cur_epoll_event;
+ 
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++	/*
++	 * In Unikraft's cooperative single-VAS kernel, signals sent from an AP
++	 * while the recipient on CPU 0 is in userspace (sys_nr == 0) are queued
++	 * and delivered on syscall exit rather than epoll_wait() entry.  Flush any
++	 * queued signal via sigpending() first, and bound each epoll_wait() slice
++	 * to 10 ms so a signal arriving right before sys_nr is armed is delivered
++	 * promptly without changing WaitEventSetWait()'s caller-visible timeout.
++	 */
++	if (cur_timeout != 0)
++	{
++		sigset_t	unikraft_pend;
++
++		(void) sigpending(&unikraft_pend);
++		if (set->latch && set->latch->is_set)
++			return 0;
++	}
++	{
++		int			epoll_timeout = (cur_timeout < 0 || cur_timeout > 10)
++			? 10 : cur_timeout;
++
++		rc = epoll_wait(set->epoll_fd, set->epoll_ret_events,
++						Min(nevents, set->nevents_space), epoll_timeout);
++		if (rc == 0 && (cur_timeout < 0 || cur_timeout > 10))
++			return 0;
++	}
++#else
+ 	/* Sleep */
+ 	rc = epoll_wait(set->epoll_fd, set->epoll_ret_events,
+ 					Min(nevents, set->nevents_space), cur_timeout);
++#endif
+ 
+ 	/* Check return code */
+ 	if (rc < 0)
+diff --git a/src/backend/tcop/postgres.c b/src/backend/tcop/postgres.c
+index 9cd1d0a..55aa274 100644
+--- a/src/backend/tcop/postgres.c
++++ b/src/backend/tcop/postgres.c
+@@ -26,6 +26,9 @@
+ #include <sys/resource.h>
+ #include <sys/socket.h>
+ #include <sys/time.h>
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++#include <sched.h>
++#endif
+ 
+ #ifdef USE_VALGRIND
+ #include <valgrind/valgrind.h>
+@@ -3267,6 +3270,17 @@ ProcessRecoveryConflictInterrupts(void)
+  * return; another interrupt could have arrived.  But we promise that
+  * any pre-existing one will have been serviced.)
+  */
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++uint32		UnikraftCoopYieldCounter = 0;
++
++void
++UnikraftCoopYield(void)
++{
++	if (InterruptHoldoffCount == 0 && CritSectionCount == 0)
++		sched_yield();
++}
++#endif
++
+ void
+ ProcessInterrupts(void)
+ {
+diff --git a/src/common/exec.c b/src/common/exec.c
+index 0bee19c..c4a657d 100644
+--- a/src/common/exec.c
++++ b/src/common/exec.c
+@@ -346,6 +346,15 @@ find_other_exec(const char *argv0, const char *target,
+ 	if (validate_exec(retpath) != 0)
+ 		return -1;
+ 
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++	/*
++	 * Avoid spawning /bin/sh via popen("postgres -V") when postmaster
++	 * verifies its own executable inside the shell-free unikernel initrd.
++	 */
++	if (getenv("PG_UNIKRAFT_GUEST") != NULL && strcmp(target, "postgres") == 0)
++		return 0;
++#endif
++
+ 	snprintf(cmd, sizeof(cmd), "\"%s\" -V", retpath);
+ 
+ 	if ((line = pipe_read_line(cmd)) == NULL)
+diff --git a/src/include/miscadmin.h b/src/include/miscadmin.h
+index 0d56346..4fdf421 100644
+--- a/src/include/miscadmin.h
++++ b/src/include/miscadmin.h
+@@ -119,11 +119,24 @@ extern void ProcessInterrupts(void);
+ #endif
+ 
+ /* Service interrupt, if one is pending and it's safe to service it now */
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++extern PGDLLIMPORT uint32 UnikraftCoopYieldCounter;
++extern void UnikraftCoopYield(void);
++
++#define CHECK_FOR_INTERRUPTS() \
++do { \
++	if (INTERRUPTS_PENDING_CONDITION()) \
++		ProcessInterrupts(); \
++	else if (unlikely((++UnikraftCoopYieldCounter & 0x3ffU) == 0)) \
++		UnikraftCoopYield(); \
++} while(0)
++#else
+ #define CHECK_FOR_INTERRUPTS() \
+ do { \
+ 	if (INTERRUPTS_PENDING_CONDITION()) \
+ 		ProcessInterrupts(); \
+ } while(0)
++#endif
+ 
+ /* Is ProcessInterrupts() guaranteed to clear InterruptPending? */
+ #define INTERRUPTS_CAN_BE_PROCESSED() \
+diff --git a/src/include/storage/pg_shmem.h b/src/include/storage/pg_shmem.h
+index 3065ff5..bc14e27 100644
+--- a/src/include/storage/pg_shmem.h
++++ b/src/include/storage/pg_shmem.h
+@@ -35,6 +35,9 @@ typedef struct PGShmemHeader	/* standard header for all Postgres shmem */
+ 	Size		freeoffset;		/* offset to first free space */
+ 	dsm_handle	dsm_control;	/* ID of dynamic shared memory control seg */
+ 	void	   *index;			/* pointer to ShmemIndex table */
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++	void	   *unikraft_dsm_arena; /* pre-mapped single-VAS DSM arena */
++#endif
+ #ifndef WIN32					/* Windows doesn't have useful inode#s */
+ 	dev_t		device;			/* device data directory is on */
+ 	ino_t		inode;			/* inode number of data directory */
+@@ -89,5 +92,10 @@ extern PGShmemHeader *PGSharedMemoryCreate(Size size,
+ extern bool PGSharedMemoryIsInUse(unsigned long id1, unsigned long id2);
+ extern void PGSharedMemoryDetach(void);
+ extern void GetHugePageSize(Size *hugepagesize, int *mmap_flags);
++#ifdef PG_UNIKRAFT_SINGLE_VAS
++extern void *unikraft_dsm_arena_create(void);
++extern void unikraft_dsm_arena_attach(void *arena);
++extern void unikraft_dsm_arena_destroy(void *arena);
++#endif
+ 
+ #endif							/* PG_SHMEM_H */
