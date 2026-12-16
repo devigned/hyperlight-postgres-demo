@@ -1,0 +1,885 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Hyperlight + Unikraft SMP PostgreSQL 17 sandbox lifecycle, TCP listener
+//! redirection, guest log capture, and cancellation-safe driving loop.
+
+use std::io::Write;
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use hyperlight_unikraft::{AppSandbox, ListenPorts, Mount, NetworkPolicy, SandboxBuilder, Yield};
+use tokio_postgres::NoTls;
+
+use crate::telemetry::SmpExitTelemetry;
+
+/// Default guest memory size (MiB) for PostgreSQL 17 (`shared_buffers` + DSM arena
+/// + unpacked rootfs + concurrent worker processes).
+pub const DEFAULT_POSTGRES_MEMORY_MB: usize = 768;
+
+/// Default host TCP port for `serve`.
+pub const DEFAULT_HOST_PORT: u16 = 15432;
+
+/// Internal guest port when host port redirection is active.
+const GUEST_INTERNAL_PORT: u16 = 5432;
+
+#[cfg(all(
+    feature = "smp",
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
+    )
+))]
+pub type PresealedInitrd = hyperlight_unikraft::SealedSmpInitrd;
+
+#[cfg(not(all(
+    feature = "smp",
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
+    )
+)))]
+#[derive(Clone, Debug)]
+pub struct PresealedInitrd;
+
+/// Pre-seal an SMP initrd once on the host so repeated multi-vCPU boots map it
+/// without re-reading or re-hashing the CPIO archive.
+pub fn preseal_initrd(path: &Path) -> Result<PresealedInitrd> {
+    #[cfg(all(
+        feature = "smp",
+        any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        )
+    ))]
+    {
+        hyperlight_unikraft::SealedSmpInitrd::from_file(path)
+            .with_context(|| format!("seal SMP initrd {}", path.display()))
+    }
+    #[cfg(not(all(
+        feature = "smp",
+        any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        )
+    )))]
+    {
+        let _ = path;
+        Ok(PresealedInitrd)
+    }
+}
+
+/// Locate the default PostgreSQL 17 CPIO initrd under `.build/`.
+pub fn default_initrd_path() -> PathBuf {
+    if let Some(env_path) = std::env::var_os("HLPG_INITRD") {
+        return PathBuf::from(env_path);
+    }
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "aarch64",
+        _ => "x86_64",
+    };
+    let arch_specific = PathBuf::from(format!(".build/postgres17-{arch}.cpio"));
+    if arch_specific.is_file() {
+        return arch_specific;
+    }
+    PathBuf::from(".build/postgres17.cpio")
+}
+
+/// Configuration for booting a PostgreSQL 17 Hyperlight sandbox.
+#[derive(Clone, Debug)]
+pub struct PostgresSandboxConfig {
+    pub initrd_path: PathBuf,
+    pub sealed_initrd: Option<PresealedInitrd>,
+    pub vcpus: u32,
+    pub memory_mb: usize,
+    /// `0` selects an ephemeral host loopback port via `redirect_listeners`.
+    /// Non-zero binds `127.0.0.1:<host_port>` directly.
+    pub host_port: u16,
+    /// Optional host directory mounted RW at `/mnt/pgdata` via `hostfs`.
+    pub host_pgdata: Option<PathBuf>,
+    /// Enable `fsync` + `synchronous_commit` (defaults to `false` for `ramfs`,
+    /// configurable for `hostfs`).
+    pub durable_sync: bool,
+    /// Echo guest PostgreSQL stderr/stdout lines to host stderr as they arrive.
+    pub stream_logs: bool,
+    /// Override `max_parallel_workers_per_gather` (`None` => `vcpus.saturating_sub(1)`).
+    pub parallel_workers_per_gather: Option<u32>,
+    /// Optional external SMP kernel ELF override.
+    pub smp_kernel: Option<PathBuf>,
+    /// Optional external 1-vCPU kernel ELF override.
+    pub up_kernel: Option<PathBuf>,
+}
+
+impl Default for PostgresSandboxConfig {
+    fn default() -> Self {
+        Self {
+            initrd_path: default_initrd_path(),
+            sealed_initrd: None,
+            vcpus: 4,
+            memory_mb: DEFAULT_POSTGRES_MEMORY_MB,
+            host_port: 0,
+            host_pgdata: None,
+            durable_sync: false,
+            stream_logs: false,
+            parallel_workers_per_gather: None,
+            smp_kernel: std::env::var_os("HLUK_SMP_SYSCALL_KERNEL").map(PathBuf::from),
+            up_kernel: None,
+        }
+    }
+}
+
+/// Live telemetry snapshot shared between the sandbox driver thread and callers.
+#[derive(Default)]
+struct SharedTelemetry {
+    step_turns: AtomicU64,
+    latest_smp: Mutex<Option<SmpExitTelemetry>>,
+    logs: Mutex<String>,
+    last_error: Mutex<Option<String>>,
+}
+
+/// Final summary returned when a [`PostgresServer`] shuts down and drops its VM.
+#[derive(Debug, Clone)]
+pub struct ShutdownReport {
+    pub cold_boot_to_ready_ms: f64,
+    pub step_turns: u64,
+    pub smp_exits: Option<SmpExitTelemetry>,
+    pub exit_status: Option<i32>,
+    pub guest_logs: String,
+}
+
+/// Handle to a live PostgreSQL 17 instance running inside a Hyperlight micro-VM.
+pub struct PostgresServer {
+    listen_addr: SocketAddr,
+    cold_boot_to_ready_ms: f64,
+    vcpus: u32,
+    stop_flag: Arc<AtomicBool>,
+    stepping_flag: Arc<AtomicBool>,
+    telemetry: Arc<SharedTelemetry>,
+    interrupt_handle: Arc<
+        Mutex<Option<Arc<dyn hyperlight_unikraft::hyperlight_host::hypervisor::InterruptHandle>>>,
+    >,
+    driver_thread: Option<std::thread::JoinHandle<Option<i32>>>,
+    _pgdata_lock: Option<std::fs::File>,
+}
+
+impl PostgresServer {
+    /// Boot PostgreSQL 17 inside Hyperlight, wait until TCP `SELECT 1` succeeds,
+    /// and return a live handle ready for `psql` or `tokio-postgres` connections.
+    pub async fn start(cfg: PostgresSandboxConfig) -> Result<Self> {
+        if cfg.vcpus == 0 || cfg.vcpus > 8 {
+            bail!("--cpus must be in 1..=8 (got {})", cfg.vcpus);
+        }
+        if !cfg.initrd_path.is_file() {
+            bail!(
+                "PostgreSQL initrd not found at {}; build it first with `./scripts/build-postgres-initrd.sh`",
+                cfg.initrd_path.display()
+            );
+        }
+
+        let pgdata_lock = match cfg.host_pgdata {
+            Some(ref host_dir) => Some(prepare_host_pgdata_dir(host_dir, &cfg.initrd_path)?),
+            None => None,
+        };
+
+        let boot_t0 = Instant::now();
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let stepping_flag = Arc::new(AtomicBool::new(false));
+        let telemetry = Arc::new(SharedTelemetry::default());
+        let interrupt_slot: Arc<
+            Mutex<
+                Option<Arc<dyn hyperlight_unikraft::hyperlight_host::hypervisor::InterruptHandle>>,
+            >,
+        > = Arc::new(Mutex::new(None));
+
+        let (addr_tx, addr_rx) = tokio::sync::oneshot::channel::<Result<SocketAddr>>();
+
+        let thread_stop = Arc::clone(&stop_flag);
+        let thread_stepping = Arc::clone(&stepping_flag);
+        let thread_telem = Arc::clone(&telemetry);
+        let thread_intr = Arc::clone(&interrupt_slot);
+        let vcpus = cfg.vcpus;
+
+        let driver_thread = std::thread::Builder::new()
+            .name(format!("hl-pg-vcpu-{vcpus}"))
+            .spawn(move || {
+                let rt = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        let _ = addr_tx.send(Err(anyhow::anyhow!("build driver runtime: {e}")));
+                        return None;
+                    }
+                };
+                rt.block_on(drive_postgres_vm(
+                    cfg,
+                    addr_tx,
+                    thread_stop,
+                    thread_stepping,
+                    thread_telem,
+                    thread_intr,
+                ))
+            })
+            .context("spawn Hyperlight PostgreSQL driver thread")?;
+
+        // Own driver_thread and pgdata_lock immediately so Drop joins the VM
+        // thread and releases hv_vm if addr_rx or wait_until_sql_ready fails.
+        let mut server = Self {
+            listen_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            cold_boot_to_ready_ms: 0.0,
+            vcpus,
+            stop_flag: Arc::clone(&stop_flag),
+            stepping_flag,
+            telemetry: Arc::clone(&telemetry),
+            interrupt_handle: interrupt_slot,
+            driver_thread: Some(driver_thread),
+            _pgdata_lock: pgdata_lock,
+        };
+
+        let listen_addr = addr_rx
+            .await
+            .context("PostgreSQL VM driver thread exited before binding TCP port")??;
+        server.listen_addr = listen_addr;
+
+        wait_until_sql_ready(listen_addr, &stop_flag, &telemetry).await?;
+        server.cold_boot_to_ready_ms = boot_t0.elapsed().as_secs_f64() * 1_000.0;
+
+        Ok(server)
+    }
+
+    /// Host `127.0.0.1:<port>` address serving the PostgreSQL v3 wire protocol.
+    pub const fn listen_addr(&self) -> SocketAddr {
+        self.listen_addr
+    }
+
+    /// Cold-boot-to-SQL-ready (`SELECT 1`) wall-clock latency in milliseconds.
+    pub const fn cold_boot_to_ready_ms(&self) -> f64 {
+        self.cold_boot_to_ready_ms
+    }
+
+    /// Configured vCPU count (`1..=8`).
+    pub const fn vcpus(&self) -> u32 {
+        self.vcpus
+    }
+
+    /// Open a new `tokio_postgres::Client` connected to this sandbox's `postgres` database.
+    pub async fn connect(&self) -> Result<tokio_postgres::Client> {
+        let conn_str = format!(
+            "host={} port={} user=postgres dbname=postgres connect_timeout=10",
+            self.listen_addr.ip(),
+            self.listen_addr.port()
+        );
+        let (client, connection) = tokio_postgres::connect(&conn_str, NoTls)
+            .await
+            .with_context(|| format!("connect to PostgreSQL at {}", self.listen_addr))?;
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        Ok(client)
+    }
+
+    /// Snapshot current driving step count and Hyperlight SMP VM-exit counters.
+    pub fn snapshot_telemetry(&self) -> (u64, Option<SmpExitTelemetry>) {
+        let steps = self.telemetry.step_turns.load(Ordering::Acquire);
+        let smp = *self
+            .telemetry
+            .latest_smp
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        (steps, smp)
+    }
+
+    /// Flush shared buffers via `CHECKPOINT` (best-effort), wake the VM driver
+    /// loop cleanly without poisoning `AppSandbox`, join the VM thread so the
+    /// hypervisor VM is destroyed before returning, and collect final telemetry.
+    pub async fn shutdown(mut self) -> Result<ShutdownReport> {
+        if let Ok(client) = self.connect().await {
+            let _ = client.batch_execute("CHECKPOINT;").await;
+            drop(client);
+        }
+        // Give postmaster a brief slice to reap the checkpoint backend cleanly.
+        tokio::time::sleep(Duration::from_millis(15)).await;
+
+        self.signal_and_join_driver().await
+    }
+
+    async fn signal_and_join_driver(&mut self) -> Result<ShutdownReport> {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        if self.stepping_flag.load(Ordering::SeqCst) {
+            let _ = TcpStream::connect_timeout(&self.listen_addr, Duration::from_millis(100));
+        }
+
+        if let Some(handle) = self.driver_thread.take() {
+            let intr = self.interrupt_handle.clone();
+            let stepping = self.stepping_flag.clone();
+            let addr = self.listen_addr;
+            let exit_status = tokio::task::spawn_blocking(move || {
+                let deadline = Instant::now() + Duration::from_millis(600);
+                while !handle.is_finished() && Instant::now() < deadline {
+                    if stepping.load(Ordering::SeqCst) {
+                        let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(50));
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                if !handle.is_finished()
+                    && let Some(ref h) = *intr.lock().unwrap_or_else(|e| e.into_inner())
+                {
+                    h.kill();
+                }
+                handle.join().ok().flatten()
+            })
+            .await
+            .context("join Hyperlight PostgreSQL driver thread")?;
+
+            let step_turns = self.telemetry.step_turns.load(Ordering::Acquire);
+            let smp_exits = *self
+                .telemetry
+                .latest_smp
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let guest_logs = self
+                .telemetry
+                .logs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+
+            return Ok(ShutdownReport {
+                cold_boot_to_ready_ms: self.cold_boot_to_ready_ms,
+                step_turns,
+                smp_exits,
+                exit_status,
+                guest_logs,
+            });
+        }
+
+        Ok(ShutdownReport {
+            cold_boot_to_ready_ms: self.cold_boot_to_ready_ms,
+            step_turns: self.telemetry.step_turns.load(Ordering::Acquire),
+            smp_exits: *self
+                .telemetry
+                .latest_smp
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            exit_status: None,
+            guest_logs: String::new(),
+        })
+    }
+}
+
+impl Drop for PostgresServer {
+    fn drop(&mut self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.driver_thread.take() {
+            if self.stepping_flag.load(Ordering::SeqCst) && self.listen_addr.port() != 0 {
+                let _ = TcpStream::connect_timeout(&self.listen_addr, Duration::from_millis(50));
+            }
+            let deadline = Instant::now() + Duration::from_millis(250);
+            while !handle.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if !handle.is_finished()
+                && let Some(ref h) = *self
+                    .interrupt_handle
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+            {
+                h.kill();
+            }
+            let _ = handle.join();
+        }
+    }
+}
+
+async fn drive_postgres_vm(
+    cfg: PostgresSandboxConfig,
+    addr_tx: tokio::sync::oneshot::Sender<Result<SocketAddr>>,
+    stop_flag: Arc<AtomicBool>,
+    stepping_flag: Arc<AtomicBool>,
+    telemetry: Arc<SharedTelemetry>,
+    interrupt_slot: Arc<
+        Mutex<Option<Arc<dyn hyperlight_unikraft::hyperlight_host::hypervisor::InterruptHandle>>>,
+    >,
+) -> Option<i32> {
+    let guest_port = if cfg.host_port == 0 {
+        GUEST_INTERNAL_PORT
+    } else {
+        cfg.host_port
+    };
+
+    let builder = match build_postgres_sandbox(&cfg, guest_port, Arc::clone(&interrupt_slot)) {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = addr_tx.send(Err(e));
+            return None;
+        }
+    };
+
+    let mut sb = match builder.boot() {
+        Ok(sb) => sb,
+        Err(e) => {
+            let _ = addr_tx.send(Err(anyhow::anyhow!("boot PostgreSQL sandbox: {e}")));
+            return None;
+        }
+    };
+
+    drain_logs(&sb, &telemetry, cfg.stream_logs);
+    update_smp_stats(&sb, &telemetry);
+
+    let mut addr_tx = Some(addr_tx);
+    let mut exit_status = None;
+
+    // Check if postmaster already bound its listening socket during boot().
+    if let Some(addr) = sb.listen_addr(guest_port)
+        && let Some(tx) = addr_tx.take()
+    {
+        let _ = tx.send(validate_loopback_listener(addr));
+    }
+
+    loop {
+        stepping_flag.store(true, Ordering::SeqCst);
+        if stop_flag.load(Ordering::SeqCst) {
+            stepping_flag.store(false, Ordering::SeqCst);
+            break;
+        }
+
+        let step_res = sb.step().await;
+        stepping_flag.store(false, Ordering::SeqCst);
+
+        drain_logs(&sb, &telemetry, cfg.stream_logs);
+        update_smp_stats(&sb, &telemetry);
+
+        match step_res {
+            Ok(Yield::Blocked { .. }) => {
+                telemetry.step_turns.fetch_add(1, Ordering::AcqRel);
+                if addr_tx.is_some()
+                    && let Some(addr) = sb.listen_addr(guest_port)
+                    && let Some(tx) = addr_tx.take()
+                {
+                    let valid = validate_loopback_listener(addr);
+                    let is_err = valid.is_err();
+                    let _ = tx.send(valid);
+                    if is_err {
+                        break;
+                    }
+                }
+            }
+            Ok(Yield::Exited { status }) => {
+                telemetry.step_turns.fetch_add(1, Ordering::AcqRel);
+                exit_status = Some(status);
+                if let Some(tx) = addr_tx.take() {
+                    let logs = telemetry
+                        .logs
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
+                    let _ = tx.send(Err(anyhow::anyhow!(
+                        "PostgreSQL guest exited early with status {status}; guest output:\n{logs}"
+                    )));
+                }
+                break;
+            }
+            Ok(other) => {
+                telemetry.step_turns.fetch_add(1, Ordering::AcqRel);
+                if let Some(tx) = addr_tx.take() {
+                    let _ = tx.send(Err(anyhow::anyhow!("unexpected guest yield: {other:?}")));
+                    break;
+                }
+            }
+            Err(err) => {
+                if !stop_flag.load(Ordering::Acquire) {
+                    let msg = format!("{err}");
+                    if let Some(tx) = addr_tx.take() {
+                        let logs = telemetry
+                            .logs
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone();
+                        let _ = tx.send(Err(anyhow::anyhow!(
+                            "PostgreSQL VM step failed: {msg}; guest output:\n{logs}"
+                        )));
+                    } else {
+                        *telemetry
+                            .last_error
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = Some(msg);
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    drain_logs(&sb, &telemetry, cfg.stream_logs);
+    update_smp_stats(&sb, &telemetry);
+    exit_status
+}
+
+fn drain_logs(sb: &AppSandbox, telemetry: &SharedTelemetry, stream_logs: bool) {
+    let chunk = sb.drain_output();
+    if chunk.is_empty() {
+        return;
+    }
+    if stream_logs {
+        let mut stderr = std::io::stderr().lock();
+        for line in chunk.lines() {
+            let _ = writeln!(stderr, "[pg-guest] {line}");
+        }
+    }
+    let mut logs = telemetry.logs.lock().unwrap_or_else(|e| e.into_inner());
+    if logs.len() < 256 * 1024 {
+        logs.push_str(&chunk);
+    }
+}
+
+fn update_smp_stats(sb: &AppSandbox, telemetry: &SharedTelemetry) {
+    #[cfg(all(
+        feature = "smp",
+        any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        )
+    ))]
+    if let Ok(st) = sb.smp_exit_stats() {
+        *telemetry
+            .latest_smp
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(SmpExitTelemetry::from(st));
+    }
+    #[cfg(not(all(
+        feature = "smp",
+        any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        )
+    )))]
+    {
+        let _ = (sb, telemetry);
+    }
+}
+
+async fn wait_until_sql_ready(
+    listen_addr: SocketAddr,
+    stop_flag: &AtomicBool,
+    telemetry: &SharedTelemetry,
+) -> Result<()> {
+    let conn_str = format!(
+        "host={} port={} user=postgres dbname=postgres connect_timeout=2",
+        listen_addr.ip(),
+        listen_addr.port()
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut last_err = String::new();
+
+    while Instant::now() < deadline {
+        if stop_flag.load(Ordering::Acquire) {
+            bail!("PostgreSQL sandbox stopped while waiting for SQL readiness");
+        }
+        if let Some(ref driver_err) = *telemetry
+            .last_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+        {
+            let logs = telemetry
+                .logs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            bail!("PostgreSQL VM failed before readiness: {driver_err}\n{logs}");
+        }
+
+        match tokio_postgres::connect(&conn_str, NoTls).await {
+            Ok((client, connection)) => {
+                tokio::spawn(async move {
+                    let _ = connection.await;
+                });
+                match client.simple_query("SELECT 1;").await {
+                    Ok(_) => return Ok(()),
+                    Err(e) => last_err = e.to_string(),
+                }
+            }
+            Err(e) => {
+                last_err = e.to_string();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let logs = telemetry
+        .logs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    bail!(
+        "timed out waiting for PostgreSQL at {listen_addr} (last error: {last_err}); guest logs:\n{logs}"
+    )
+}
+
+const HOST_PGDATA_LOCK_FILE: &str = ".hlpg.lock";
+
+fn validate_loopback_listener(addr: SocketAddr) -> Result<SocketAddr> {
+    if !addr.ip().is_loopback() {
+        bail!("refusing non-loopback PostgreSQL listener bind {addr}; expected 127.0.0.1 or ::1");
+    }
+    Ok(addr)
+}
+
+fn prepare_host_pgdata_dir(host_dir: &Path, initrd_path: &Path) -> Result<std::fs::File> {
+    if !host_dir.exists() {
+        std::fs::create_dir_all(host_dir)
+            .with_context(|| format!("create host PGDATA directory {}", host_dir.display()))?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(host_dir, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("chmod 0700 {}", host_dir.display()))?;
+    }
+
+    let lock_path = host_dir.join(HOST_PGDATA_LOCK_FILE);
+    let lock_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("open host PGDATA lock file {}", lock_path.display()))?;
+    match lock_file.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            bail!(
+                "host PGDATA directory {} is already locked by another running instance ({})",
+                host_dir.display(),
+                lock_path.display()
+            );
+        }
+        Err(std::fs::TryLockError::Error(e)) => {
+            return Err(e)
+                .with_context(|| format!("acquire exclusive lock on {}", lock_path.display()));
+        }
+    }
+
+    let pg_version = host_dir.join("PG_VERSION");
+    if !pg_version.exists() {
+        let template_dir = initrd_path
+            .parent()
+            .unwrap_or_else(|| Path::new(".build"))
+            .join("pgdata-template");
+        if !template_dir.is_dir() {
+            bail!(
+                "host PGDATA {} is uninitialized and template {} is missing; run `./scripts/build-postgres-initrd.sh`",
+                host_dir.display(),
+                template_dir.display()
+            );
+        }
+        copy_dir_recursive(&template_dir, host_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(host_dir, std::fs::Permissions::from_mode(0o700))
+                .with_context(|| format!("chmod 0700 {}", host_dir.display()))?;
+        }
+    }
+    // Remove stale postmaster.pid only after acquiring the exclusive .hlpg.lock.
+    let stale_pid = host_dir.join("postmaster.pid");
+    if stale_pid.exists() {
+        let _ = std::fs::remove_file(&stale_pid);
+    }
+    Ok(lock_file)
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let dest_path = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_recursive(&entry.path(), &dest_path)?;
+        } else if ty.is_file() {
+            std::fs::copy(entry.path(), &dest_path)?;
+        }
+    }
+    Ok(())
+}
+
+fn build_postgres_sandbox(
+    cfg: &PostgresSandboxConfig,
+    guest_port: u16,
+    interrupt_slot: Arc<
+        Mutex<Option<Arc<dyn hyperlight_unikraft::hyperlight_host::hypervisor::InterruptHandle>>>,
+    >,
+) -> Result<SandboxBuilder> {
+    #[cfg(target_os = "linux")]
+    if !cfg!(feature = "mshv") && Path::new("/dev/mshv").exists() && !Path::new("/dev/kvm").exists()
+    {
+        bail!("detected `/dev/mshv` without `/dev/kvm`; rebuild with `--features mshv-smp`");
+    }
+
+    let mut builder = if cfg.vcpus == 1 {
+        match &cfg.up_kernel {
+            Some(k) => SandboxBuilder::from_kernel(k).initrd(&cfg.initrd_path),
+            None => SandboxBuilder::from_initrd(&cfg.initrd_path),
+        }
+    } else {
+        build_smp_sandbox(cfg)?
+    };
+
+    let pgdata_guest = if cfg.host_pgdata.is_some() {
+        "/mnt/pgdata"
+    } else {
+        "/pgdata"
+    };
+    let workers_per_gather = cfg
+        .parallel_workers_per_gather
+        .unwrap_or_else(|| cfg.vcpus.saturating_sub(1));
+    let max_parallel = cfg.vcpus.max(2);
+    let shared_buffers_mb = (cfg.memory_mb / 3).clamp(32, 512);
+    let sync_val = if cfg.durable_sync { "on" } else { "off" };
+
+    let entry_cmd = format!(
+        "/usr/local/pgsql/bin/postgres -D {pgdata_guest} -h 127.0.0.1 -p {guest_port} \
+         -c shared_buffers={shared_buffers_mb}MB \
+         -c max_parallel_workers={max_parallel} \
+         -c max_parallel_workers_per_gather={workers_per_gather} \
+         -c fsync={sync_val} \
+         -c synchronous_commit={sync_val} \
+         -c full_page_writes={sync_val}"
+    );
+
+    builder = builder
+        .scratch_mb(cfg.memory_mb)
+        .echo_output(false)
+        .entry(entry_cmd)
+        .env("PG_UNIKRAFT_GUEST", "1")
+        .env("PATH", "/usr/local/pgsql/bin:/bin")
+        .env("PGDATA", pgdata_guest)
+        .network(NetworkPolicy::AllowAll)
+        .listen_ports(ListenPorts::from_ports([guest_port]))
+        .smp_timeout(Duration::from_secs(300))
+        .on_interrupt_handle(move |h| {
+            *interrupt_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
+        });
+
+    if cfg.host_port == 0 {
+        builder = builder.redirect_listeners(Ipv4Addr::LOCALHOST);
+    }
+    if let Some(ref host_dir) = cfg.host_pgdata {
+        builder = builder.mount(Mount::rw(host_dir, "/mnt/pgdata"));
+    }
+
+    Ok(builder)
+}
+
+#[cfg(all(
+    feature = "smp",
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
+    )
+))]
+fn build_smp_sandbox(cfg: &PostgresSandboxConfig) -> Result<SandboxBuilder> {
+    let sealed = match &cfg.sealed_initrd {
+        Some(s) => s.clone(),
+        None => preseal_initrd(&cfg.initrd_path)?,
+    };
+    if let Some(ref k) = cfg.smp_kernel {
+        Ok(SandboxBuilder::from_kernel(k)
+            .smp_cpl0_syscalls(true)
+            .sealed_smp_initrd(sealed)
+            .vcpus(cfg.vcpus))
+    } else {
+        build_embedded_smp_sandbox(sealed, cfg.vcpus)
+    }
+}
+
+#[cfg(not(all(
+    feature = "smp",
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
+    )
+)))]
+fn build_smp_sandbox(cfg: &PostgresSandboxConfig) -> Result<SandboxBuilder> {
+    bail!(
+        "{}-vCPU SMP execution requires `--features hvf-smp` (macOS Apple Silicon), \
+         `--features kvm-smp` (Linux KVM), `--features mshv-smp` (Linux MSHV), \
+         or `--features whp-smp` (Windows WHP)",
+        cfg.vcpus
+    )
+}
+
+#[cfg(all(
+    any(
+        feature = "kvm-smp",
+        feature = "mshv-smp",
+        feature = "hvf-smp",
+        feature = "whp-smp"
+    ),
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
+    )
+))]
+fn build_embedded_smp_sandbox(sealed: PresealedInitrd, vcpus: u32) -> Result<SandboxBuilder> {
+    Ok(SandboxBuilder::from_embedded_smp_elf()
+        .sealed_smp_initrd(sealed)
+        .vcpus(vcpus))
+}
+
+#[cfg(all(
+    feature = "smp",
+    not(any(
+        feature = "kvm-smp",
+        feature = "mshv-smp",
+        feature = "hvf-smp",
+        feature = "whp-smp"
+    )),
+    any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
+    )
+))]
+fn build_embedded_smp_sandbox(_sealed: PresealedInitrd, vcpus: u32) -> Result<SandboxBuilder> {
+    bail!(
+        "{vcpus}-vCPU execution without `--smp-kernel <elf>` requires `--features hvf-smp`, \
+         `kvm-smp`, `mshv-smp`, or `whp-smp`"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use super::*;
+
+    #[test]
+    fn loopback_listener_validator_rejects_wildcard_and_external_addresses() {
+        let ok_v4 = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 15432);
+        let ok_v6 = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 15432);
+        assert_eq!(validate_loopback_listener(ok_v4).unwrap(), ok_v4);
+        assert_eq!(validate_loopback_listener(ok_v6).unwrap(), ok_v6);
+
+        for bad in [
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 15432),
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 15432),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)), 15432),
+        ] {
+            assert!(validate_loopback_listener(bad).is_err(), "{bad} must fail");
+        }
+    }
+}

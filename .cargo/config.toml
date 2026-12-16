@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+
+[target.'cfg(target_os = "macos")']
+runner = "scripts/macos-sign-and-run.sh"

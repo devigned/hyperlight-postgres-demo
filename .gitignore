@@ -6,3 +6,4 @@
 /artifacts/*.log
 /pgdata*
 /.build
+.hlpg.lock
