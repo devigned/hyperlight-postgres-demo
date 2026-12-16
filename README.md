@@ -3,8 +3,8 @@
 Run upstream PostgreSQL 17.4 inside a Hyperlight + Unikraft multi-vCPU micro-VM
 (`1..=8` vCPUs), speaking the standard PostgreSQL v3 TCP wire protocol (`psql`,
 `tokio-postgres`) with parallel query execution (`Gather`, `Parallel Seq Scan`,
-`Parallel Aggregate`, `Parallel Hash Join`) and optional `hostfs`-backed
-`PGDATA` persistence.
+`Parallel Aggregate`, `Parallel Hash Join`), optional `hostfs`-backed `PGDATA`
+persistence, and head-to-head native host benchmarking.
 
 ## Architecture
 
@@ -63,15 +63,16 @@ SMP without kernel changes:
 - Pinned SMP `elfloader` kernel ELF (`HLUK_SMP_ARM64_ELF` on macOS Apple Silicon;
   `HLUK_SMP_CPL0_ELF` on Linux/Windows x86-64) when building `*-smp` features.
 
-## Build the PostgreSQL 17 Initrd
+## Build Guest Initrd and Native Baseline
 
 ```sh
+# 1. Build patched PostgreSQL 17.4 musl PIE + CPIO initrd (.build/postgres17.cpio)
 ./scripts/build-postgres-initrd.sh
-```
 
-Produces `.build/postgres17-<arch>.cpio` (`~40.7 MiB`, symlinked at
-`.build/postgres17.cpio`) and `.build/pgdata-template/` (used to initialize
-empty `--pgdata` host directories).
+# 2. Optional: build unmodified native PostgreSQL 17.4 (.build/native-pg17) for --compare-native
+#    (or install `postgresql@17` via Homebrew / system packages)
+./scripts/build-native-postgres.sh
+```
 
 ## Usage
 
@@ -88,7 +89,8 @@ Connect from another terminal with standard `psql`:
 psql -h 127.0.0.1 -p 15432 -U postgres
 ```
 
-Mount a persistent host directory via `hostfs` with `--pgdata ./my-pgdata --durable-sync`.
+Mount a persistent host directory via `hostfs` with `--pgdata ./my-pgdata --durable-sync`
+(protected by an exclusive `.hlpg.lock` file lock and `full_page_writes = on`).
 Press `Ctrl-C` to run `CHECKPOINT`, shut down the micro-VM, and print VM-exit
 telemetry.
 
@@ -103,28 +105,47 @@ HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
 
 Omit `--query` for an interactive `hlpg>` prompt.
 
-### 3. Multi-vCPU Benchmark Suite (`bench`)
+### 3. Multi-vCPU & Side-by-Side Native Benchmark Suite (`bench`)
 
 ```sh
 HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
   cargo run --release --features hvf-smp -- bench \
+  --compare-native \
   --cpus 1,2,4,8 \
   --output-json .build/macos-hvf-postgres-smp.json \
-  --output-md .build/macos-hvf-postgres-smp-report.md
+  --output-md .build/macos-hvf-postgres-smp-raw.md
 ```
 
-## Summary of Apple Silicon HVF Results (`Apple M1 Max`)
+Pass `--backend hyperlight` (default), `--backend native`, or `--compare-native`
+(`--backend both`).
 
-Full tables and VM-exit analysis are in
+## Summary of Apple Silicon HVF vs. Native Results (`Apple M1 Max`)
+
+Full tables, VM-exit counters, and optimization analysis are in
 [`benchmarks/macos-hvf-postgres-smp-report.md`](benchmarks/macos-hvf-postgres-smp-report.md).
 
-| Metric | 1 vCPU | 2 vCPUs | 4 vCPUs | 8 vCPUs |
-|---|---:|---:|---:|---:|
-| Cold-boot to `SELECT 1` p50 | `71.67 ms` | `106.08 ms` | `114.61 ms` | `115.20 ms` |
-| `parallel-agg` (`600k` rows) p50 | `313.85 ms` (`1.00x`) | `169.73 ms` (`1.85x`) | `120.82 ms` (`2.60x`) | `168.11 ms` (`1.87x`) |
-| `parallel-hash-join` (`600k` rows) p50 | `365.29 ms` (`1.00x`) | `187.78 ms` (`1.95x`) | `134.86 ms` (`2.71x`) | `183.63 ms` (`1.99x`) |
-| `pgbench-select` (`4` TCP clients) TPS | `11.4` (`1.00x`) | `17.5` (`1.53x`) | `27.0` (`2.37x`) | `21.5` (`1.88x`) |
-| `pgbench-tpcb` (`8` TCP clients, RW) TPS | `3,845.4` | `2,615.0` | `3,175.3` | `2,803.9` |
+| Workload | `N = 1` (HL / Native) | `N = 2` (HL / Native) | `N = 4` (HL / Native) | `N = 8` (HL / Native) |
+|---|---|---|---|---|
+| Cold-boot to `SELECT 1` p50 | `68.99 ms` / `40.70 ms` (`1.70x`) | `104.76 ms` / `41.17 ms` (`2.54x`) | `101.36 ms` / `41.37 ms` (`2.45x`) | `105.99 ms` / `40.90 ms` (`2.59x`) |
+| `parallel-agg` (`600k` rows) p50 | `309.55 ms` / `267.91 ms` (`86.4%`) | `168.71 ms` / `140.90 ms` (`83.3%`) | `119.42 ms` / `74.45 ms` (`62.4%`) | `170.63 ms` / `41.67 ms` (`24.7%`) |
+| `parallel-hash-join` (`600k` rows) p50 | `358.04 ms` / `305.78 ms` (`85.6%`) | `186.45 ms` / `164.35 ms` (`88.1%`) | `129.40 ms` / `84.89 ms` (`65.9%`) | `176.40 ms` / `48.30 ms` (`27.2%`) |
+| `pgbench-select` (`4` TCP clients) TPS | `11.6` / `52.3` | `15.9` / `59.0` | `25.3` / `94.1` | `22.2` / `96.8` |
+| `pgbench-tpcb` (`8` TCP clients, RW) TPS | `4,180.4` / `36,976.1` | `2,991.4` / `35,063.8` | `2,913.2` / `35,479.8` | `2,679.2` / `32,694.2` |
+
+### Key Takeaways from the Native Comparison
+
+- **Compute & shared-memory parity (`83–88%` of native at `1–2` vCPUs):** With
+  zero `VirtqNotify` exits during analytical scans, HVF Stage-2 paging and
+  single-VAS `shared_buffers`/DSM add only `12–17%` overhead over native macOS.
+- **Worker-spawn bottleneck (`~15–18 ms`/worker):** Unlike native CoW `fork()`,
+  `EXEC_BACKEND` copies the `postgres` PIE per parallel worker via
+  `do_mmap_private_copy()`. Sharing read-only ELF text pages in `kernel_vas` or
+  pooling background workers is the single largest lever for `8`-vCPU analytical
+  queries.
+- **Socket-pinning bottleneck on short OLTP (`pgbench-tpcb`):** `net_send_async`
+  pins TCP-writing `BackendMain` sessions to vCPU 0 (`UK_THREADF_PINNED`).
+  Unpinning async socket waiters in `libhostsock` lets multi-client OLTP scale
+  across APs `1..7`.
 
 ## Testing and Linting
 
