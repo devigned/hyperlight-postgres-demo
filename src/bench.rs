@@ -12,8 +12,13 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
+use crate::native::{
+    NativePostgresConfig, NativePostgresServer, discover_native_postgres,
+    ensure_native_pgdata_template,
+};
 use crate::report::{
-    ColdBootCell, ConcurrentTpsCell, ParallelQueryCell, PostgresBenchReport, REPORT_SCHEMA_VERSION,
+    ColdBootCell, ConcurrentTpsCell, NativeBenchReport, ParallelQueryCell, PostgresBenchReport,
+    REPORT_SCHEMA_VERSION,
 };
 use crate::sandbox::{
     DEFAULT_POSTGRES_MEMORY_MB, PostgresSandboxConfig, PostgresServer, PresealedInitrd,
@@ -21,9 +26,37 @@ use crate::sandbox::{
 };
 use crate::telemetry::{LatencyStats, ProcessCpuSample, SmpExitTelemetry, detect_host_identity};
 
+/// Which database execution backend(s) `bench` runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BenchBackend {
+    Hyperlight,
+    Native,
+    Both,
+}
+
+impl BenchBackend {
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "hyperlight" | "hl" => Ok(Self::Hyperlight),
+            "native" | "host" => Ok(Self::Native),
+            "both" | "compare" | "all" => Ok(Self::Both),
+            other => bail!("unknown --backend {other:?}; expected hyperlight|native|both"),
+        }
+    }
+
+    pub const fn includes_hyperlight(self) -> bool {
+        matches!(self, Self::Hyperlight | Self::Both)
+    }
+
+    pub const fn includes_native(self) -> bool {
+        matches!(self, Self::Native | Self::Both)
+    }
+}
+
 /// Configuration for `hyperlight-postgres-demo bench`.
 #[derive(Debug, Clone)]
 pub struct BenchConfig {
+    pub backend: BenchBackend,
     pub initrd_path: PathBuf,
     pub cpus: Vec<u32>,
     pub memory_mb: usize,
@@ -34,11 +67,14 @@ pub struct BenchConfig {
     pub txns_per_client: usize,
     pub smp_kernel: Option<PathBuf>,
     pub up_kernel: Option<PathBuf>,
+    pub native_postgres: Option<PathBuf>,
+    pub native_pgdata_template: Option<PathBuf>,
 }
 
 impl Default for BenchConfig {
     fn default() -> Self {
         Self {
+            backend: BenchBackend::Hyperlight,
             initrd_path: default_initrd_path(),
             cpus: vec![1, 2, 4, 8],
             memory_mb: DEFAULT_POSTGRES_MEMORY_MB,
@@ -49,6 +85,9 @@ impl Default for BenchConfig {
             txns_per_client: 4,
             smp_kernel: std::env::var_os("HLUK_SMP_SYSCALL_KERNEL").map(PathBuf::from),
             up_kernel: None,
+            native_postgres: std::env::var_os("HLPG_NATIVE_POSTGRES").map(PathBuf::from),
+            native_pgdata_template: std::env::var_os("HLPG_NATIVE_PGDATA_TEMPLATE")
+                .map(PathBuf::from),
         }
     }
 }
@@ -77,101 +116,117 @@ pub fn parse_cpu_list(raw: &str) -> Result<Vec<u32>> {
     Ok(out)
 }
 
-/// Execute the full multi-vCPU PostgreSQL 17 benchmark suite.
-pub async fn run_benchmark_suite(cfg: &BenchConfig) -> Result<PostgresBenchReport> {
-    if !cfg.initrd_path.is_file() {
-        bail!(
-            "PostgreSQL initrd not found at {}; run `./scripts/build-postgres-initrd.sh` first",
-            cfg.initrd_path.display()
-        );
+enum TargetServer {
+    Hyperlight(PostgresServer),
+    Native(NativePostgresServer),
+}
+
+impl TargetServer {
+    async fn connect(&self) -> Result<tokio_postgres::Client> {
+        match self {
+            Self::Hyperlight(s) => s.connect().await,
+            Self::Native(s) => s.connect().await,
+        }
     }
 
-    let (initrd_bytes, initrd_sha256) = hash_file(&cfg.initrd_path)?;
-    let sealed = preseal_initrd(&cfg.initrd_path)?;
+    fn snapshot_telemetry(&self) -> (u64, Option<SmpExitTelemetry>) {
+        match self {
+            Self::Hyperlight(s) => s.snapshot_telemetry(),
+            Self::Native(_) => (0, None),
+        }
+    }
 
+    fn capture_cpu(&self) -> ProcessCpuSample {
+        match self {
+            Self::Hyperlight(_) => ProcessCpuSample::capture(),
+            Self::Native(s) => ProcessCpuSample::capture_tree(s.postmaster_pid()),
+        }
+    }
+
+    async fn shutdown(self) -> Result<()> {
+        match self {
+            Self::Hyperlight(s) => {
+                let _ = s.shutdown().await?;
+                Ok(())
+            }
+            Self::Native(s) => s.shutdown().await,
+        }
+    }
+}
+
+/// Execute the full multi-vCPU PostgreSQL 17 benchmark suite.
+pub async fn run_benchmark_suite(cfg: &BenchConfig) -> Result<PostgresBenchReport> {
     let mut pg_version = String::from("PostgreSQL 17");
-    let mut cold_boot = Vec::with_capacity(cfg.cpus.len());
+    let mut initrd_bytes = 0u64;
+    let mut initrd_sha256 = String::new();
+    let mut cold_boot = Vec::new();
     let mut parallel_queries = Vec::new();
     let mut concurrent_tps = Vec::new();
 
-    // 1. Cold-boot-to-SQL-ready sweep across requested vCPUs.
-    for &vcpus in &cfg.cpus {
-        let cell = bench_cold_boot(cfg, &sealed, vcpus, &mut pg_version).await?;
-        cold_boot.push(cell);
-    }
-
-    // 2. Parallel analytical SQL + concurrent multi-client TPS per vCPU count.
+    // Shared digest slots enforce exact 64-bit SQL output parity across all vCPU
+    // counts AND between Hyperlight SMP and Native PostgreSQL when both run.
     let mut expected_agg_digest: Option<String> = None;
     let mut expected_join_digest: Option<String> = None;
 
-    for &vcpus in &cfg.cpus {
-        let sb_cfg = PostgresSandboxConfig {
-            initrd_path: cfg.initrd_path.clone(),
-            sealed_initrd: Some(sealed.clone()),
-            vcpus,
-            memory_mb: cfg.memory_mb,
-            host_port: 0,
-            host_pgdata: None,
-            durable_sync: false,
-            stream_logs: false,
-            parallel_workers_per_gather: Some(vcpus.saturating_sub(1)),
-            smp_kernel: cfg.smp_kernel.clone(),
-            up_kernel: cfg.up_kernel.clone(),
-        };
+    if cfg.backend.includes_hyperlight() {
+        if !cfg.initrd_path.is_file() {
+            bail!(
+                "PostgreSQL initrd not found at {}; run `./scripts/build-postgres-initrd.sh` first",
+                cfg.initrd_path.display()
+            );
+        }
+        let (bytes, sha) = hash_file(&cfg.initrd_path)?;
+        initrd_bytes = bytes;
+        initrd_sha256 = sha;
+        let sealed = preseal_initrd(&cfg.initrd_path)?;
 
-        let server = PostgresServer::start(sb_cfg)
-            .await
-            .with_context(|| format!("start PostgreSQL benchmark server at {vcpus} vCPU(s)"))?;
+        for &vcpus in &cfg.cpus {
+            let cell = bench_cold_boot(cfg, &sealed, vcpus, &mut pg_version).await?;
+            cold_boot.push(cell);
+        }
 
-        let admin = server.connect().await?;
-        seed_analytical_schema(&admin, cfg.analytical_rows).await?;
-
-        let agg_cell = run_parallel_query_cell(
-            &server,
-            &admin,
-            "parallel-agg",
-            PARALLEL_AGG_SQL,
-            vcpus,
-            cfg.analytical_rows,
-            cfg.query_iterations,
-            &mut expected_agg_digest,
-        )
-        .await?;
-        parallel_queries.push(agg_cell);
-
-        let join_cell = run_parallel_query_cell(
-            &server,
-            &admin,
-            "parallel-hash-join",
-            PARALLEL_JOIN_SQL,
-            vcpus,
-            cfg.analytical_rows,
-            cfg.query_iterations,
-            &mut expected_join_digest,
-        )
-        .await?;
-        parallel_queries.push(join_cell);
-
-        seed_pgbench_schema(&admin).await?;
-
-        let ro_cell =
-            run_concurrent_select_cell(&server, vcpus, cfg.concurrent_clients, cfg.txns_per_client)
-                .await?;
-        concurrent_tps.push(ro_cell);
-
-        let rw_cell = run_concurrent_tpcb_cell(
-            &server,
-            &admin,
-            vcpus,
-            cfg.concurrent_clients,
-            cfg.txns_per_client,
-        )
-        .await?;
-        concurrent_tps.push(rw_cell);
-
-        drop(admin);
-        let _ = server.shutdown().await?;
+        for &vcpus in &cfg.cpus {
+            let sb_cfg = PostgresSandboxConfig {
+                initrd_path: cfg.initrd_path.clone(),
+                sealed_initrd: Some(sealed.clone()),
+                vcpus,
+                memory_mb: cfg.memory_mb,
+                host_port: 0,
+                host_pgdata: None,
+                durable_sync: false,
+                stream_logs: false,
+                parallel_workers_per_gather: Some(vcpus.saturating_sub(1)),
+                smp_kernel: cfg.smp_kernel.clone(),
+                up_kernel: cfg.up_kernel.clone(),
+            };
+            let server = TargetServer::Hyperlight(
+                PostgresServer::start(sb_cfg)
+                    .await
+                    .with_context(|| format!("start PostgreSQL sandbox at {vcpus} vCPU(s)"))?,
+            );
+            run_workload_cells(
+                server,
+                vcpus,
+                cfg,
+                &mut expected_agg_digest,
+                &mut expected_join_digest,
+                &mut parallel_queries,
+                &mut concurrent_tps,
+            )
+            .await?;
+        }
     }
+
+    let native_comparison = if cfg.backend.includes_native() {
+        let nat =
+            run_native_suite(cfg, &mut expected_agg_digest, &mut expected_join_digest).await?;
+        if !cfg.backend.includes_hyperlight() {
+            pg_version.clone_from(&nat.pg_version);
+        }
+        Some(nat)
+    } else {
+        None
+    };
 
     let (host_os, kernel_release, cpu_model) = detect_host_identity();
     let generated_unix_s = SystemTime::now()
@@ -194,9 +249,133 @@ pub async fn run_benchmark_suite(cfg: &BenchConfig) -> Result<PostgresBenchRepor
         cold_boot,
         parallel_queries,
         concurrent_tps,
+        native_comparison,
     };
     report.compute_scaling();
     Ok(report)
+}
+
+async fn run_native_suite(
+    cfg: &BenchConfig,
+    expected_agg_digest: &mut Option<String>,
+    expected_join_digest: &mut Option<String>,
+) -> Result<NativeBenchReport> {
+    let pg_bin = discover_native_postgres(cfg.native_postgres.as_deref())?;
+    let template_dir =
+        ensure_native_pgdata_template(&pg_bin, cfg.native_pgdata_template.as_deref())?;
+
+    let display_bin = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| pg_bin.strip_prefix(&cwd).ok().map(PathBuf::from))
+        .unwrap_or_else(|| pg_bin.clone())
+        .display()
+        .to_string();
+
+    let mut native_pg_version = String::from("PostgreSQL 17 (native)");
+    let mut cold_boot = Vec::with_capacity(cfg.cpus.len());
+    let mut parallel_queries = Vec::new();
+    let mut concurrent_tps = Vec::new();
+
+    for &vcpus in &cfg.cpus {
+        let cell =
+            bench_cold_boot_native(cfg, &pg_bin, &template_dir, vcpus, &mut native_pg_version)
+                .await?;
+        cold_boot.push(cell);
+    }
+
+    for &vcpus in &cfg.cpus {
+        let nat_cfg = NativePostgresConfig {
+            postgres_bin: Some(pg_bin.clone()),
+            pgdata_template: Some(template_dir.clone()),
+            vcpus,
+            memory_mb: cfg.memory_mb,
+            host_port: 0,
+            parallel_workers_per_gather: Some(vcpus.saturating_sub(1)),
+        };
+        let server = TargetServer::Native(
+            NativePostgresServer::start(nat_cfg)
+                .await
+                .with_context(|| format!("start native PostgreSQL at degree N={vcpus}"))?,
+        );
+        run_workload_cells(
+            server,
+            vcpus,
+            cfg,
+            expected_agg_digest,
+            expected_join_digest,
+            &mut parallel_queries,
+            &mut concurrent_tps,
+        )
+        .await?;
+    }
+
+    Ok(NativeBenchReport {
+        pg_version: native_pg_version,
+        postgres_binary: display_bin,
+        cold_boot,
+        parallel_queries,
+        concurrent_tps,
+    })
+}
+
+async fn run_workload_cells(
+    server: TargetServer,
+    vcpus: u32,
+    cfg: &BenchConfig,
+    expected_agg_digest: &mut Option<String>,
+    expected_join_digest: &mut Option<String>,
+    parallel_queries: &mut Vec<ParallelQueryCell>,
+    concurrent_tps: &mut Vec<ConcurrentTpsCell>,
+) -> Result<()> {
+    let admin = server.connect().await?;
+    seed_analytical_schema(&admin, cfg.analytical_rows).await?;
+
+    let agg_cell = run_parallel_query_cell(
+        &server,
+        &admin,
+        "parallel-agg",
+        PARALLEL_AGG_SQL,
+        vcpus,
+        cfg.analytical_rows,
+        cfg.query_iterations,
+        expected_agg_digest,
+    )
+    .await?;
+    parallel_queries.push(agg_cell);
+
+    let join_cell = run_parallel_query_cell(
+        &server,
+        &admin,
+        "parallel-hash-join",
+        PARALLEL_JOIN_SQL,
+        vcpus,
+        cfg.analytical_rows,
+        cfg.query_iterations,
+        expected_join_digest,
+    )
+    .await?;
+    parallel_queries.push(join_cell);
+
+    seed_pgbench_schema(&admin).await?;
+
+    let ro_cell =
+        run_concurrent_select_cell(&server, vcpus, cfg.concurrent_clients, cfg.txns_per_client)
+            .await?;
+    concurrent_tps.push(ro_cell);
+
+    let rw_cell = run_concurrent_tpcb_cell(
+        &server,
+        &admin,
+        vcpus,
+        cfg.concurrent_clients,
+        cfg.txns_per_client,
+    )
+    .await?;
+    concurrent_tps.push(rw_cell);
+
+    drop(admin);
+    server.shutdown().await?;
+    Ok(())
 }
 
 const PARALLEL_AGG_SQL: &str = "\
@@ -295,6 +474,62 @@ async fn bench_cold_boot(
     })
 }
 
+async fn bench_cold_boot_native(
+    cfg: &BenchConfig,
+    pg_bin: &std::path::Path,
+    template_dir: &std::path::Path,
+    vcpus: u32,
+    pg_version_out: &mut String,
+) -> Result<ColdBootCell> {
+    let iters = cfg.boot_iterations.max(1);
+    let mut samples_ns = Vec::with_capacity(iters);
+
+    let cpu_before = ProcessCpuSample::capture_tree(None);
+    let wall_t0 = Instant::now();
+
+    for i in 0..iters {
+        let nat_cfg = NativePostgresConfig {
+            postgres_bin: Some(pg_bin.to_path_buf()),
+            pgdata_template: Some(template_dir.to_path_buf()),
+            vcpus,
+            memory_mb: cfg.memory_mb,
+            host_port: 0,
+            parallel_workers_per_gather: Some(vcpus.saturating_sub(1)),
+        };
+        let server = NativePostgresServer::start(nat_cfg)
+            .await
+            .with_context(|| format!("native cold-boot iteration {} at N={vcpus}", i + 1))?;
+        samples_ns.push((server.cold_boot_to_ready_ms() * 1_000_000.0) as u64);
+
+        if i == 0 {
+            let client = server.connect().await?;
+            let row = client.query_one("SELECT version();", &[]).await?;
+            let ver: String = row.get(0);
+            *pg_version_out = ver
+                .split(',')
+                .next()
+                .unwrap_or(ver.as_str())
+                .trim()
+                .to_owned();
+            drop(client);
+        }
+
+        server.shutdown().await?;
+    }
+
+    let wall_ms = wall_t0.elapsed().as_secs_f64() * 1_000.0;
+    let cpu_after = ProcessCpuSample::capture_tree(None);
+
+    Ok(ColdBootCell {
+        vcpus,
+        iterations: iters,
+        latency: LatencyStats::from_nanos(&samples_ns),
+        step_turns_mean: 0.0,
+        process_cpu: cpu_after.delta_since(cpu_before, wall_ms, vcpus),
+        smp_exits: None,
+    })
+}
+
 async fn seed_analytical_schema(client: &tokio_postgres::Client, rows: u64) -> Result<()> {
     client
         .batch_execute(
@@ -354,7 +589,7 @@ async fn seed_analytical_schema(client: &tokio_postgres::Client, rows: u64) -> R
 
 #[allow(clippy::too_many_arguments)]
 async fn run_parallel_query_cell(
-    server: &PostgresServer,
+    server: &TargetServer,
     client: &tokio_postgres::Client,
     query_name: &str,
     sql: &str,
@@ -397,7 +632,7 @@ async fn run_parallel_query_cell(
     let mut digest_hex = String::new();
 
     let (steps_before, smp_before) = server.snapshot_telemetry();
-    let cpu_before = ProcessCpuSample::capture();
+    let cpu_before = server.capture_cpu();
     let batch_t0 = Instant::now();
 
     for _ in 0..iters {
@@ -434,7 +669,7 @@ async fn run_parallel_query_cell(
 
     let batch_wall_s = batch_t0.elapsed().as_secs_f64().max(1e-9);
     let batch_wall_ms = batch_wall_s * 1_000.0;
-    let cpu_after = ProcessCpuSample::capture();
+    let cpu_after = server.capture_cpu();
     let (steps_after, smp_after) = server.snapshot_telemetry();
 
     let latency = LatencyStats::from_nanos(&samples_ns);
@@ -547,7 +782,7 @@ async fn seed_pgbench_schema(client: &tokio_postgres::Client) -> Result<()> {
 }
 
 async fn run_concurrent_select_cell(
-    server: &PostgresServer,
+    server: &TargetServer,
     vcpus: u32,
     clients: usize,
     txns_per_client: usize,
@@ -608,7 +843,7 @@ async fn run_concurrent_select_cell(
 
     let barrier = Arc::new(tokio::sync::Barrier::new(n_clients + 1));
     let (steps_before, smp_before) = server.snapshot_telemetry();
-    let cpu_before = ProcessCpuSample::capture();
+    let cpu_before = server.capture_cpu();
 
     let mut handles = Vec::with_capacity(n_clients);
     for (cid, (client, stmt)) in conns.into_iter().zip(prepared).enumerate() {
@@ -622,8 +857,7 @@ async fn run_concurrent_select_cell(
                 let _ = client.query_one(&stmt, &[&seed]).await?;
                 lat_ns.push(t0.elapsed().as_nanos() as u64);
             }
-            drop(client);
-            Result::<Vec<u64>>::Ok(lat_ns)
+            Result::<(Vec<u64>, tokio_postgres::Client)>::Ok((lat_ns, client))
         }));
     }
 
@@ -631,15 +865,18 @@ async fn run_concurrent_select_cell(
     let wall_t0 = Instant::now();
 
     let mut all_lat_ns = Vec::with_capacity(n_clients * txns);
+    let mut live_clients = Vec::with_capacity(n_clients);
     for h in handles {
-        let samples = h.await.context("join pgbench-select task")??;
+        let (samples, client) = h.await.context("join pgbench-select task")??;
         all_lat_ns.extend(samples);
+        live_clients.push(client);
     }
 
     let wall_s = wall_t0.elapsed().as_secs_f64().max(1e-9);
     let wall_ms = wall_s * 1_000.0;
-    let cpu_after = ProcessCpuSample::capture();
+    let cpu_after = server.capture_cpu();
     let (steps_after, smp_after) = server.snapshot_telemetry();
+    drop(live_clients);
 
     let total_txns = (n_clients * txns) as u64;
     Ok(ConcurrentTpsCell {
@@ -658,7 +895,7 @@ async fn run_concurrent_select_cell(
 }
 
 async fn run_concurrent_tpcb_cell(
-    server: &PostgresServer,
+    server: &TargetServer,
     admin: &tokio_postgres::Client,
     vcpus: u32,
     clients: usize,
@@ -705,7 +942,7 @@ async fn run_concurrent_tpcb_cell(
 
     let barrier = Arc::new(tokio::sync::Barrier::new(n_clients + 1));
     let (steps_before, smp_before) = server.snapshot_telemetry();
-    let cpu_before = ProcessCpuSample::capture();
+    let cpu_before = server.capture_cpu();
 
     let mut handles = Vec::with_capacity(n_clients);
     let mut expected_delta_sum: i64 = 0;
@@ -751,8 +988,7 @@ async fn run_concurrent_tpcb_cell(
                 lat_ns.extend(batch_lat);
                 done += batch;
             }
-            drop(client);
-            Result::<Vec<u64>>::Ok(lat_ns)
+            Result::<(Vec<u64>, tokio_postgres::Client)>::Ok((lat_ns, client))
         }));
     }
 
@@ -760,15 +996,18 @@ async fn run_concurrent_tpcb_cell(
     let wall_t0 = Instant::now();
 
     let mut all_lat_ns = Vec::with_capacity(n_clients * rw_txns);
+    let mut live_clients = Vec::with_capacity(n_clients);
     for h in handles {
-        let samples = h.await.context("join pgbench-tpcb task")??;
+        let (samples, client) = h.await.context("join pgbench-tpcb task")??;
         all_lat_ns.extend(samples);
+        live_clients.push(client);
     }
 
     let wall_s = wall_t0.elapsed().as_secs_f64().max(1e-9);
     let wall_ms = wall_s * 1_000.0;
-    let cpu_after = ProcessCpuSample::capture();
+    let cpu_after = server.capture_cpu();
     let (steps_after, smp_after) = server.snapshot_telemetry();
+    drop(live_clients);
 
     let after_sum: i64 = admin
         .query_one("SELECT SUM(abalance)::bigint FROM pgbench_accounts;", &[])

@@ -11,7 +11,9 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use hyperlight_postgres_demo::bench::{BenchConfig, parse_cpu_list, run_benchmark_suite};
+use hyperlight_postgres_demo::bench::{
+    BenchBackend, BenchConfig, parse_cpu_list, run_benchmark_suite,
+};
 use hyperlight_postgres_demo::sandbox::{
     DEFAULT_HOST_PORT, DEFAULT_POSTGRES_MEMORY_MB, PostgresSandboxConfig, PostgresServer,
     default_initrd_path,
@@ -92,11 +94,19 @@ enum Commands {
 
     /// Run automated multi-vCPU cold-boot, parallel SQL, and concurrent TPS benchmarks.
     Bench {
-        /// Comma-separated vCPU counts to test.
+        /// Execution backend (`hyperlight`, `native`, or `both`).
+        #[arg(long, default_value = "hyperlight")]
+        backend: String,
+
+        /// Run both Hyperlight SMP and native host PostgreSQL head-to-head (`--backend both`).
+        #[arg(long)]
+        compare_native: bool,
+
+        /// Comma-separated vCPU / parallel degree counts to test.
         #[arg(long, default_value = "1,2,4,8")]
         cpus: String,
 
-        /// Guest RAM in MiB.
+        /// Guest / server RAM budget in MiB (`shared_buffers = memory_mb / 3`).
         #[arg(long, default_value_t = DEFAULT_POSTGRES_MEMORY_MB)]
         memory_mb: usize,
 
@@ -123,6 +133,14 @@ enum Commands {
         /// Path to PostgreSQL 17 CPIO initrd.
         #[arg(long, default_value_os_t = default_initrd_path())]
         initrd: PathBuf,
+
+        /// Optional path to native `postgres` binary for `--compare-native` / `--backend native`.
+        #[arg(long, env = "HLPG_NATIVE_POSTGRES")]
+        native_postgres: Option<PathBuf>,
+
+        /// Optional path to native PGDATA template directory.
+        #[arg(long, env = "HLPG_NATIVE_PGDATA_TEMPLATE")]
+        native_pgdata_template: Option<PathBuf>,
 
         /// Optional path to write structured JSON report.
         #[arg(long)]
@@ -264,6 +282,8 @@ async fn main() -> Result<()> {
         }
 
         Commands::Bench {
+            backend,
+            compare_native,
             cpus,
             memory_mb,
             boot_iterations,
@@ -272,12 +292,20 @@ async fn main() -> Result<()> {
             clients,
             txns_per_client,
             initrd,
+            native_postgres,
+            native_pgdata_template,
             output_json,
             output_md,
             smp_kernel,
         } => {
+            let resolved_backend = if compare_native {
+                BenchBackend::Both
+            } else {
+                BenchBackend::parse(&backend)?
+            };
             let cpu_list = parse_cpu_list(&cpus)?;
             let bench_cfg = BenchConfig {
+                backend: resolved_backend,
                 initrd_path: initrd,
                 cpus: cpu_list,
                 memory_mb,
@@ -288,6 +316,8 @@ async fn main() -> Result<()> {
                 txns_per_client,
                 smp_kernel,
                 up_kernel: None,
+                native_postgres,
+                native_pgdata_template,
             };
 
             let report = run_benchmark_suite(&bench_cfg).await?;

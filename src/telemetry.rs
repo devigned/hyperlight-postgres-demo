@@ -58,19 +58,52 @@ pub struct ProcessCpuSample {
 impl ProcessCpuSample {
     /// Capture current process CPU time and peak RSS via `getrusage` (Unix).
     pub fn capture() -> Self {
+        Self::capture_self_and_waited(false)
+    }
+
+    /// Capture current process + waited-for children + optional live `postmaster`
+    /// process tree CPU time and RSS (used by native host PostgreSQL benchmarks).
+    pub fn capture_tree(live_root_pid: Option<u32>) -> Self {
+        let mut sample = Self::capture_self_and_waited(true);
+        if let Some(pid) = live_root_pid {
+            let live = capture_live_process_tree(pid);
+            sample.user_cpu_ms += live.user_cpu_ms;
+            sample.sys_cpu_ms += live.sys_cpu_ms;
+            sample.max_rss_kb = sample.max_rss_kb.max(live.max_rss_kb);
+        }
+        sample
+    }
+
+    fn capture_self_and_waited(include_children: bool) -> Self {
         #[cfg(unix)]
         {
             let mut ru = unsafe { std::mem::zeroed::<libc::rusage>() };
             let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) };
             if rc == 0 {
-                let user_cpu_ms =
+                let mut user_cpu_ms =
                     (ru.ru_utime.tv_sec as f64) * 1_000.0 + (ru.ru_utime.tv_usec as f64) / 1_000.0;
-                let sys_cpu_ms =
+                let mut sys_cpu_ms =
                     (ru.ru_stime.tv_sec as f64) * 1_000.0 + (ru.ru_stime.tv_usec as f64) / 1_000.0;
                 #[cfg(target_os = "macos")]
-                let max_rss_kb = (ru.ru_maxrss.max(0) as u64) / 1024;
+                let mut max_rss_kb = (ru.ru_maxrss.max(0) as u64) / 1024;
                 #[cfg(not(target_os = "macos"))]
-                let max_rss_kb = ru.ru_maxrss.max(0) as u64;
+                let mut max_rss_kb = ru.ru_maxrss.max(0) as u64;
+
+                if include_children {
+                    let mut ru_ch = unsafe { std::mem::zeroed::<libc::rusage>() };
+                    if unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, &mut ru_ch) } == 0 {
+                        user_cpu_ms += (ru_ch.ru_utime.tv_sec as f64) * 1_000.0
+                            + (ru_ch.ru_utime.tv_usec as f64) / 1_000.0;
+                        sys_cpu_ms += (ru_ch.ru_stime.tv_sec as f64) * 1_000.0
+                            + (ru_ch.ru_stime.tv_usec as f64) / 1_000.0;
+                        #[cfg(target_os = "macos")]
+                        let ch_rss_kb = (ru_ch.ru_maxrss.max(0) as u64) / 1024;
+                        #[cfg(not(target_os = "macos"))]
+                        let ch_rss_kb = ru_ch.ru_maxrss.max(0) as u64;
+                        max_rss_kb = max_rss_kb.max(ch_rss_kb);
+                    }
+                }
+
                 return Self {
                     user_cpu_ms,
                     sys_cpu_ms,
@@ -78,6 +111,8 @@ impl ProcessCpuSample {
                 };
             }
         }
+        #[cfg(not(unix))]
+        let _ = include_children;
         Self::default()
     }
 
@@ -264,6 +299,163 @@ fn sysctl_string(name: &str) -> Option<String> {
         buf.pop();
     }
     String::from_utf8(buf).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn capture_live_process_tree(root_pid: u32) -> ProcessCpuSample {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct MachTimebaseInfo {
+        numer: u32,
+        denom: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct RusageInfoV4 {
+        ri_uuid: [u8; 16],
+        ri_user_time: u64,
+        ri_system_time: u64,
+        ri_pkg_idle_wkups: u64,
+        ri_interrupt_wkups: u64,
+        ri_pageins: u64,
+        ri_wired_size: u64,
+        ri_resident_size: u64,
+        ri_phys_footprint: u64,
+        ri_proc_start_abstime: u64,
+        ri_proc_exit_abstime: u64,
+        ri_child_user_time: u64,
+        ri_child_system_time: u64,
+        _rest: [u64; 24],
+    }
+
+    const RUSAGE_INFO_V4: libc::c_int = 4;
+
+    unsafe extern "C" {
+        fn mach_timebase_info(info: *mut MachTimebaseInfo) -> libc::c_int;
+        fn proc_pid_rusage(
+            pid: libc::c_int,
+            flavor: libc::c_int,
+            buffer: *mut RusageInfoV4,
+        ) -> libc::c_int;
+        fn proc_listchildpids(
+            ppid: libc::pid_t,
+            buffer: *mut libc::c_void,
+            buffersize: libc::c_int,
+        ) -> libc::c_int;
+    }
+
+    let mut tb = MachTimebaseInfo { numer: 1, denom: 1 };
+    let _ = unsafe { mach_timebase_info(&raw mut tb) };
+    let ticks_to_ms = |ticks: u64| -> f64 {
+        if tb.denom == 0 {
+            0.0
+        } else {
+            ((u128::from(ticks) * u128::from(tb.numer)) as f64)
+                / (f64::from(tb.denom) * 1_000_000.0)
+        }
+    };
+
+    let mut root_ri = unsafe { std::mem::zeroed::<RusageInfoV4>() };
+    if unsafe { proc_pid_rusage(root_pid as libc::c_int, RUSAGE_INFO_V4, &raw mut root_ri) } != 0 {
+        return ProcessCpuSample::default();
+    }
+
+    let mut user_ticks = root_ri
+        .ri_user_time
+        .saturating_add(root_ri.ri_child_user_time);
+    let mut sys_ticks = root_ri
+        .ri_system_time
+        .saturating_add(root_ri.ri_child_system_time);
+    let mut rss_bytes = root_ri.ri_resident_size;
+
+    let mut child_pids = [0 as libc::pid_t; 128];
+    let buf_bytes = std::mem::size_of_val(&child_pids) as libc::c_int;
+    let count = unsafe {
+        proc_listchildpids(
+            root_pid as libc::pid_t,
+            child_pids.as_mut_ptr().cast(),
+            buf_bytes,
+        )
+    };
+    if count > 0 {
+        for &cpid in &child_pids[..(count as usize).min(child_pids.len())] {
+            if cpid <= 0 {
+                continue;
+            }
+            let mut cri = unsafe { std::mem::zeroed::<RusageInfoV4>() };
+            if unsafe { proc_pid_rusage(cpid, RUSAGE_INFO_V4, &raw mut cri) } == 0 {
+                user_ticks = user_ticks.saturating_add(cri.ri_user_time);
+                sys_ticks = sys_ticks.saturating_add(cri.ri_system_time);
+                rss_bytes = rss_bytes.saturating_add(cri.ri_resident_size);
+            }
+        }
+    }
+
+    ProcessCpuSample {
+        user_cpu_ms: ticks_to_ms(user_ticks),
+        sys_cpu_ms: ticks_to_ms(sys_ticks),
+        max_rss_kb: rss_bytes / 1024,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn capture_live_process_tree(root_pid: u32) -> ProcessCpuSample {
+    let clk_tck = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+    let page_kb = (unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(4096) as u64) / 1024;
+    let ticks_to_ms = |t: u64| (t as f64) * 1_000.0 / clk_tck;
+
+    let read_stat = |pid: u32, include_cutime: bool| -> (u64, u64, u64) {
+        let Ok(txt) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return (0, 0, 0);
+        };
+        let Some((_, rest)) = txt.rfind(')').map(|idx| txt.split_at(idx + 1)) else {
+            return (0, 0, 0);
+        };
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        if fields.len() < 22 {
+            return (0, 0, 0);
+        }
+        let utime = fields[11].parse::<u64>().unwrap_or(0);
+        let stime = fields[12].parse::<u64>().unwrap_or(0);
+        let cutime = if include_cutime {
+            fields[13].parse::<u64>().unwrap_or(0)
+        } else {
+            0
+        };
+        let cstime = if include_cutime {
+            fields[14].parse::<u64>().unwrap_or(0)
+        } else {
+            0
+        };
+        let rss_pages = fields[21].parse::<u64>().unwrap_or(0);
+        (utime + cutime, stime + cstime, rss_pages * page_kb)
+    };
+
+    let (mut u, mut s, mut rss_kb) = read_stat(root_pid, true);
+    if let Ok(children) =
+        std::fs::read_to_string(format!("/proc/{root_pid}/task/{root_pid}/children"))
+    {
+        for tok in children.split_whitespace() {
+            if let Ok(cpid) = tok.parse::<u32>() {
+                let (cu, cs, crss) = read_stat(cpid, false);
+                u += cu;
+                s += cs;
+                rss_kb += crss;
+            }
+        }
+    }
+
+    ProcessCpuSample {
+        user_cpu_ms: ticks_to_ms(u),
+        sys_cpu_ms: ticks_to_ms(s),
+        max_rss_kb: rss_kb,
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn capture_live_process_tree(_root_pid: u32) -> ProcessCpuSample {
+    ProcessCpuSample::default()
 }
 
 #[cfg(test)]

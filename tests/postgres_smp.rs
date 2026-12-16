@@ -8,7 +8,10 @@
 
 use std::sync::Arc;
 
-use hyperlight_postgres_demo::bench::{extract_parallel_workers, parse_cpu_list};
+use hyperlight_postgres_demo::bench::{
+    BenchBackend, BenchConfig, extract_parallel_workers, parse_cpu_list, run_benchmark_suite,
+};
+use hyperlight_postgres_demo::native::discover_native_postgres;
 use hyperlight_postgres_demo::sandbox::{
     DEFAULT_POSTGRES_MEMORY_MB, PostgresSandboxConfig, PostgresServer, default_initrd_path,
 };
@@ -359,4 +362,54 @@ async fn postgres17_hostfs_pgdata_persists_across_restarts() {
         drop(client);
         server.shutdown().await.expect("shutdown #2");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres17_hyperlight_vs_native_digest_parity() {
+    let _guard = VM_SERIAL_LOCK.lock().await;
+
+    let Ok(native_bin) = discover_native_postgres(None) else {
+        return;
+    };
+    let initrd = default_initrd_path();
+    assert!(initrd.is_file(), "missing initrd {}", initrd.display());
+
+    let cpus = if smp_enabled() { vec![1, 4] } else { vec![1] };
+    let cfg = BenchConfig {
+        backend: BenchBackend::Both,
+        initrd_path: initrd,
+        cpus: cpus.clone(),
+        memory_mb: DEFAULT_POSTGRES_MEMORY_MB,
+        boot_iterations: 1,
+        query_iterations: 1,
+        analytical_rows: 20_000,
+        concurrent_clients: 2,
+        txns_per_client: 1,
+        native_postgres: Some(native_bin),
+        ..Default::default()
+    };
+
+    let report = run_benchmark_suite(&cfg)
+        .await
+        .expect("run side-by-side Hyperlight vs Native benchmark suite");
+    let nat = report
+        .native_comparison
+        .as_ref()
+        .expect("native comparison must be populated for BenchBackend::Both");
+
+    assert_eq!(report.cold_boot.len(), cpus.len());
+    assert_eq!(nat.cold_boot.len(), cpus.len());
+    assert_eq!(report.parallel_queries.len(), nat.parallel_queries.len());
+    for (hq, nq) in report.parallel_queries.iter().zip(&nat.parallel_queries) {
+        assert_eq!(hq.query_name, nq.query_name);
+        assert_eq!(hq.vcpus, nq.vcpus);
+        assert_eq!(
+            hq.result_digest, nq.result_digest,
+            "Hyperlight vs Native digest mismatch on {} at N={}",
+            hq.query_name, hq.vcpus
+        );
+    }
+
+    let md = report.render_markdown();
+    assert!(md.contains("Side-by-Side Hyperlight SMP vs. Native Comparison"));
 }

@@ -57,6 +57,17 @@ pub struct ConcurrentTpsCell {
     pub smp_exits: Option<SmpExitTelemetry>,
 }
 
+/// Native host PostgreSQL 17 benchmark results collected with identical GUCs,
+/// schemas, SQL queries, and `tokio-postgres` TCP concurrency.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NativeBenchReport {
+    pub pg_version: String,
+    pub postgres_binary: String,
+    pub cold_boot: Vec<ColdBootCell>,
+    pub parallel_queries: Vec<ParallelQueryCell>,
+    pub concurrent_tps: Vec<ConcurrentTpsCell>,
+}
+
 /// Complete multi-vCPU PostgreSQL 17 benchmark report.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PostgresBenchReport {
@@ -74,67 +85,68 @@ pub struct PostgresBenchReport {
     pub cold_boot: Vec<ColdBootCell>,
     pub parallel_queries: Vec<ParallelQueryCell>,
     pub concurrent_tps: Vec<ConcurrentTpsCell>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_comparison: Option<NativeBenchReport>,
+}
+
+fn compute_suite_scaling(
+    parallel_queries: &mut [ParallelQueryCell],
+    concurrent_tps: &mut [ConcurrentTpsCell],
+) {
+    let pq_names: Vec<String> = parallel_queries
+        .iter()
+        .map(|c| c.query_name.clone())
+        .collect();
+    for name in pq_names {
+        let base_p50 = parallel_queries
+            .iter()
+            .find(|c| c.query_name == name && c.vcpus == 1)
+            .map(|c| c.latency.p50_ms)
+            .or_else(|| {
+                parallel_queries
+                    .iter()
+                    .find(|c| c.query_name == name)
+                    .map(|c| c.latency.p50_ms)
+            })
+            .unwrap_or(0.0);
+        for cell in parallel_queries.iter_mut().filter(|c| c.query_name == name) {
+            cell.speedup_vs_1vcpu = if cell.latency.p50_ms > 0.0 && base_p50 > 0.0 {
+                base_p50 / cell.latency.p50_ms
+            } else {
+                1.0
+            };
+        }
+    }
+
+    let wl_names: Vec<String> = concurrent_tps.iter().map(|c| c.workload.clone()).collect();
+    for wl in wl_names {
+        let base_tps = concurrent_tps
+            .iter()
+            .find(|c| c.workload == wl && c.vcpus == 1)
+            .map(|c| c.tps)
+            .or_else(|| {
+                concurrent_tps
+                    .iter()
+                    .find(|c| c.workload == wl)
+                    .map(|c| c.tps)
+            })
+            .unwrap_or(0.0);
+        for cell in concurrent_tps.iter_mut().filter(|c| c.workload == wl) {
+            cell.speedup_vs_1vcpu = if base_tps > 0.0 {
+                cell.tps / base_tps
+            } else {
+                1.0
+            };
+        }
+    }
 }
 
 impl PostgresBenchReport {
     /// Populate `speedup_vs_1vcpu` across parallel query and concurrent TPS tables.
     pub fn compute_scaling(&mut self) {
-        let pq_names: Vec<String> = self
-            .parallel_queries
-            .iter()
-            .map(|c| c.query_name.clone())
-            .collect();
-        for name in pq_names {
-            let base_p50 = self
-                .parallel_queries
-                .iter()
-                .find(|c| c.query_name == name && c.vcpus == 1)
-                .map(|c| c.latency.p50_ms)
-                .or_else(|| {
-                    self.parallel_queries
-                        .iter()
-                        .find(|c| c.query_name == name)
-                        .map(|c| c.latency.p50_ms)
-                })
-                .unwrap_or(0.0);
-            for cell in self
-                .parallel_queries
-                .iter_mut()
-                .filter(|c| c.query_name == name)
-            {
-                cell.speedup_vs_1vcpu = if cell.latency.p50_ms > 0.0 && base_p50 > 0.0 {
-                    base_p50 / cell.latency.p50_ms
-                } else {
-                    1.0
-                };
-            }
-        }
-
-        let wl_names: Vec<String> = self
-            .concurrent_tps
-            .iter()
-            .map(|c| c.workload.clone())
-            .collect();
-        for wl in wl_names {
-            let base_tps = self
-                .concurrent_tps
-                .iter()
-                .find(|c| c.workload == wl && c.vcpus == 1)
-                .map(|c| c.tps)
-                .or_else(|| {
-                    self.concurrent_tps
-                        .iter()
-                        .find(|c| c.workload == wl)
-                        .map(|c| c.tps)
-                })
-                .unwrap_or(0.0);
-            for cell in self.concurrent_tps.iter_mut().filter(|c| c.workload == wl) {
-                cell.speedup_vs_1vcpu = if base_tps > 0.0 {
-                    cell.tps / base_tps
-                } else {
-                    1.0
-                };
-            }
+        compute_suite_scaling(&mut self.parallel_queries, &mut self.concurrent_tps);
+        if let Some(ref mut nat) = self.native_comparison {
+            compute_suite_scaling(&mut nat.parallel_queries, &mut nat.concurrent_tps);
         }
     }
 
@@ -163,119 +175,353 @@ impl PostgresBenchReport {
         .unwrap();
         writeln!(out, "- **Guest Memory:** `{}` MiB\n", self.memory_mb).unwrap();
 
-        writeln!(out, "## 1. Cold-Boot-to-SQL-Ready Latency (`SELECT 1`)\n").unwrap();
-        writeln!(
-            out,
-            "| vCPUs | Iters | min (ms) | p50 (ms) | p95 (ms) | mean (ms) | Host Steps | Total CPU (ms) | Max RSS (KiB) |"
-        )
-        .unwrap();
-        writeln!(out, "|---:|---:|---:|---:|---:|---:|---:|---:|---:|").unwrap();
-        for c in &self.cold_boot {
+        if !self.cold_boot.is_empty() {
+            writeln!(out, "## 1. Cold-Boot-to-SQL-Ready Latency (`SELECT 1`)\n").unwrap();
             writeln!(
                 out,
-                "| {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.1} | {:.2} | {} |",
-                c.vcpus,
-                c.iterations,
-                c.latency.min_ms,
-                c.latency.p50_ms,
-                c.latency.p95_ms,
-                c.latency.mean_ms,
-                c.step_turns_mean,
-                c.process_cpu.total_cpu_ms,
-                c.process_cpu.max_rss_kb,
+                "| vCPUs | Iters | min (ms) | p50 (ms) | p95 (ms) | mean (ms) | Host Steps | Total CPU (ms) | Max RSS (KiB) |"
             )
             .unwrap();
-        }
-        writeln!(out).unwrap();
+            writeln!(out, "|---:|---:|---:|---:|---:|---:|---:|---:|---:|").unwrap();
+            for c in &self.cold_boot {
+                writeln!(
+                    out,
+                    "| {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.1} | {:.2} | {} |",
+                    c.vcpus,
+                    c.iterations,
+                    c.latency.min_ms,
+                    c.latency.p50_ms,
+                    c.latency.p95_ms,
+                    c.latency.mean_ms,
+                    c.step_turns_mean,
+                    c.process_cpu.total_cpu_ms,
+                    c.process_cpu.max_rss_kb,
+                )
+                .unwrap();
+            }
+            writeln!(out).unwrap();
 
-        writeln!(
-            out,
-            "## 2. Parallel Analytical SQL Scaling (`Gather` + `Parallel Seq Scan`)\n"
-        )
-        .unwrap();
-        writeln!(
-            out,
-            "| Query | vCPUs | Workers (Plan/Launch) | min (ms) | p50 (ms) | p95 (ms) | Rows/s | Speedup vs 1v | CPU % Wall | Digest |"
-        )
-        .unwrap();
-        writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|").unwrap();
-        for q in &self.parallel_queries {
             writeln!(
                 out,
-                "| `{}` | {} | {}/{} | {:.2} | {:.2} | {:.2} | {:.0} | {:.2}x | {:.1}% | `{}` |",
-                q.query_name,
-                q.vcpus,
-                q.workers_planned,
-                q.workers_launched,
-                q.latency.min_ms,
-                q.latency.p50_ms,
-                q.latency.p95_ms,
-                q.rows_per_sec,
-                q.speedup_vs_1vcpu,
-                q.process_cpu.cpu_pct_of_wall,
-                q.result_digest,
+                "## 2. Parallel Analytical SQL Scaling (`Gather` + `Parallel Seq Scan`)\n"
             )
             .unwrap();
-        }
-        writeln!(out).unwrap();
-
-        writeln!(
-            out,
-            "## 3. Concurrent Multi-Client Throughput (`tokio-postgres` over TCP)\n"
-        )
-        .unwrap();
-        writeln!(
-            out,
-            "| Workload | vCPUs | Clients | Txns | TPS | Speedup vs 1v | p50 (ms) | p95 (ms) | CPU % Wall |"
-        )
-        .unwrap();
-        writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|---:|").unwrap();
-        for t in &self.concurrent_tps {
             writeln!(
                 out,
-                "| `{}` | {} | {} | {} | {:.1} | {:.2}x | {:.3} | {:.3} | {:.1}% |",
-                t.workload,
-                t.vcpus,
-                t.clients,
-                t.total_transactions,
-                t.tps,
-                t.speedup_vs_1vcpu,
-                t.tx_latency.p50_ms,
-                t.tx_latency.p95_ms,
-                t.process_cpu.cpu_pct_of_wall,
+                "| Query | vCPUs | Workers (Plan/Launch) | min (ms) | p50 (ms) | p95 (ms) | Rows/s | Speedup vs 1v | CPU % Wall | Digest |"
             )
             .unwrap();
-        }
-        writeln!(out).unwrap();
+            writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|").unwrap();
+            for q in &self.parallel_queries {
+                writeln!(
+                    out,
+                    "| `{}` | {} | {}/{} | {:.2} | {:.2} | {:.2} | {:.0} | {:.2}x | {:.1}% | `{}` |",
+                    q.query_name,
+                    q.vcpus,
+                    q.workers_planned,
+                    q.workers_launched,
+                    q.latency.min_ms,
+                    q.latency.p50_ms,
+                    q.latency.p95_ms,
+                    q.rows_per_sec,
+                    q.speedup_vs_1vcpu,
+                    q.process_cpu.cpu_pct_of_wall,
+                    q.result_digest,
+                )
+                .unwrap();
+            }
+            writeln!(out).unwrap();
 
-        writeln!(out, "## 4. Hyperlight SMP VM-Exit Breakdown\n").unwrap();
-        writeln!(
-            out,
-            "| Phase | vCPUs | VM Exits | Host Calls | VirtqNotify | Halt | SendIpi | ParkVcpu | Kick EINTR | Signal SGIs | Coalesced IPIs | Dormant AP Epochs |"
-        )
-        .unwrap();
-        writeln!(
-            out,
-            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
-        )
-        .unwrap();
-        for c in &self.cold_boot {
-            if let Some(ref s) = c.smp_exits {
-                write_smp_row(&mut out, "cold-boot", c.vcpus, s);
+            writeln!(
+                out,
+                "## 3. Concurrent Multi-Client Throughput (`tokio-postgres` over TCP)\n"
+            )
+            .unwrap();
+            writeln!(
+                out,
+                "| Workload | vCPUs | Clients | Txns | TPS | Speedup vs 1v | p50 (ms) | p95 (ms) | CPU % Wall |"
+            )
+            .unwrap();
+            writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|---:|").unwrap();
+            for t in &self.concurrent_tps {
+                writeln!(
+                    out,
+                    "| `{}` | {} | {} | {} | {:.1} | {:.2}x | {:.3} | {:.3} | {:.1}% |",
+                    t.workload,
+                    t.vcpus,
+                    t.clients,
+                    t.total_transactions,
+                    t.tps,
+                    t.speedup_vs_1vcpu,
+                    t.tx_latency.p50_ms,
+                    t.tx_latency.p95_ms,
+                    t.process_cpu.cpu_pct_of_wall,
+                )
+                .unwrap();
+            }
+            writeln!(out).unwrap();
+
+            writeln!(out, "## 4. Hyperlight SMP VM-Exit Breakdown\n").unwrap();
+            writeln!(
+                out,
+                "| Phase | vCPUs | VM Exits | Host Calls | VirtqNotify | Halt | SendIpi | ParkVcpu | Kick EINTR | Signal SGIs | Coalesced IPIs | Dormant AP Epochs |"
+            )
+            .unwrap();
+            writeln!(
+                out,
+                "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+            )
+            .unwrap();
+            for c in &self.cold_boot {
+                if let Some(ref s) = c.smp_exits {
+                    write_smp_row(&mut out, "cold-boot", c.vcpus, s);
+                }
+            }
+            for q in &self.parallel_queries {
+                if let Some(ref s) = q.smp_exits {
+                    write_smp_row(&mut out, &q.query_name, q.vcpus, s);
+                }
+            }
+            for t in &self.concurrent_tps {
+                if let Some(ref s) = t.smp_exits {
+                    write_smp_row(&mut out, &t.workload, t.vcpus, s);
+                }
             }
         }
-        for q in &self.parallel_queries {
-            if let Some(ref s) = q.smp_exits {
-                write_smp_row(&mut out, &q.query_name, q.vcpus, s);
-            }
-        }
-        for t in &self.concurrent_tps {
-            if let Some(ref s) = t.smp_exits {
-                write_smp_row(&mut out, &t.workload, t.vcpus, s);
-            }
+
+        if let Some(ref nat) = self.native_comparison {
+            writeln!(out).unwrap();
+            render_native_and_comparison(&mut out, self, nat);
         }
 
         out
+    }
+}
+
+fn render_native_and_comparison(
+    out: &mut String,
+    hl: &PostgresBenchReport,
+    nat: &NativeBenchReport,
+) {
+    writeln!(
+        out,
+        "## 5. Native Host PostgreSQL 17 Baseline (`{}`)\n",
+        nat.pg_version
+    )
+    .unwrap();
+    writeln!(out, "### 5.1 Native Cold-Boot-to-SQL-Ready (`SELECT 1`)\n").unwrap();
+    writeln!(
+        out,
+        "| Parallel Degree (`N`) | Iters | min (ms) | p50 (ms) | p95 (ms) | mean (ms) | Total CPU (ms) | Max RSS (KiB) |"
+    )
+    .unwrap();
+    writeln!(out, "|---:|---:|---:|---:|---:|---:|---:|---:|").unwrap();
+    for c in &nat.cold_boot {
+        writeln!(
+            out,
+            "| {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {} |",
+            c.vcpus,
+            c.iterations,
+            c.latency.min_ms,
+            c.latency.p50_ms,
+            c.latency.p95_ms,
+            c.latency.mean_ms,
+            c.process_cpu.total_cpu_ms,
+            c.process_cpu.max_rss_kb,
+        )
+        .unwrap();
+    }
+    writeln!(out).unwrap();
+
+    writeln!(
+        out,
+        "### 5.2 Native Parallel Analytical SQL (`Gather` + `Parallel Seq Scan`)\n"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "| Query | Parallel Degree (`N`) | Workers (Plan/Launch) | min (ms) | p50 (ms) | p95 (ms) | Rows/s | Speedup vs N=1 | CPU % Wall | Digest |"
+    )
+    .unwrap();
+    writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|").unwrap();
+    for q in &nat.parallel_queries {
+        writeln!(
+            out,
+            "| `{}` | {} | {}/{} | {:.2} | {:.2} | {:.2} | {:.0} | {:.2}x | {:.1}% | `{}` |",
+            q.query_name,
+            q.vcpus,
+            q.workers_planned,
+            q.workers_launched,
+            q.latency.min_ms,
+            q.latency.p50_ms,
+            q.latency.p95_ms,
+            q.rows_per_sec,
+            q.speedup_vs_1vcpu,
+            q.process_cpu.cpu_pct_of_wall,
+            q.result_digest,
+        )
+        .unwrap();
+    }
+    writeln!(out).unwrap();
+
+    writeln!(
+        out,
+        "### 5.3 Native Concurrent Multi-Client Throughput (`tokio-postgres` over TCP)\n"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "| Workload | Parallel Degree (`N`) | Clients | Txns | TPS | Speedup vs N=1 | p50 (ms) | p95 (ms) | CPU % Wall |"
+    )
+    .unwrap();
+    writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|---:|").unwrap();
+    for t in &nat.concurrent_tps {
+        writeln!(
+            out,
+            "| `{}` | {} | {} | {} | {:.1} | {:.2}x | {:.3} | {:.3} | {:.1}% |",
+            t.workload,
+            t.vcpus,
+            t.clients,
+            t.total_transactions,
+            t.tps,
+            t.speedup_vs_1vcpu,
+            t.tx_latency.p50_ms,
+            t.tx_latency.p95_ms,
+            t.process_cpu.cpu_pct_of_wall,
+        )
+        .unwrap();
+    }
+
+    if hl.cold_boot.is_empty() {
+        return;
+    }
+
+    writeln!(
+        out,
+        "\n## 6. Side-by-Side Hyperlight SMP vs. Native Comparison\n"
+    )
+    .unwrap();
+    writeln!(out, "### 6.1 Cold-Boot-to-SQL-Ready Overhead\n").unwrap();
+    writeln!(
+        out,
+        "| vCPUs / Degree (`N`) | HL p50 (ms) | Native p50 (ms) | Delta (ms) | HL / Native |"
+    )
+    .unwrap();
+    writeln!(out, "|---:|---:|---:|---:|---:|").unwrap();
+    for hc in &hl.cold_boot {
+        if let Some(nc) = nat.cold_boot.iter().find(|n| n.vcpus == hc.vcpus) {
+            let ratio = if nc.latency.p50_ms > 0.0 {
+                hc.latency.p50_ms / nc.latency.p50_ms
+            } else {
+                0.0
+            };
+            writeln!(
+                out,
+                "| {} | {:.2} | {:.2} | {:+.2} | {:.2}x |",
+                hc.vcpus,
+                hc.latency.p50_ms,
+                nc.latency.p50_ms,
+                hc.latency.p50_ms - nc.latency.p50_ms,
+                ratio,
+            )
+            .unwrap();
+        }
+    }
+    writeln!(out).unwrap();
+
+    writeln!(
+        out,
+        "### 6.2 Parallel Analytical SQL: Hyperlight vs. Native\n"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "| Query | vCPUs / `N` | Workers | HL p50 (ms) | Native p50 (ms) | HL / Native | HL Rows/s | Native Rows/s | % of Native | Digest Parity |"
+    )
+    .unwrap();
+    writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|").unwrap();
+    for hq in &hl.parallel_queries {
+        if let Some(nq) = nat
+            .parallel_queries
+            .iter()
+            .find(|n| n.query_name == hq.query_name && n.vcpus == hq.vcpus)
+        {
+            let lat_ratio = if nq.latency.p50_ms > 0.0 {
+                hq.latency.p50_ms / nq.latency.p50_ms
+            } else {
+                0.0
+            };
+            let pct_native = if nq.rows_per_sec > 0.0 {
+                (hq.rows_per_sec / nq.rows_per_sec) * 100.0
+            } else {
+                0.0
+            };
+            let parity = if hq.result_digest == nq.result_digest {
+                "exact"
+            } else {
+                "MISMATCH"
+            };
+            writeln!(
+                out,
+                "| `{}` | {} | {} | {:.2} | {:.2} | {:.2}x | {:.0} | {:.0} | {:.1}% | `{}` |",
+                hq.query_name,
+                hq.vcpus,
+                hq.workers_launched,
+                hq.latency.p50_ms,
+                nq.latency.p50_ms,
+                lat_ratio,
+                hq.rows_per_sec,
+                nq.rows_per_sec,
+                pct_native,
+                parity,
+            )
+            .unwrap();
+        }
+    }
+    writeln!(out).unwrap();
+
+    writeln!(
+        out,
+        "### 6.3 Concurrent Multi-Client TCP: Hyperlight vs. Native\n"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "| Workload | vCPUs / `N` | Clients | HL TPS | Native TPS | % of Native | HL p50 (ms) | Native p50 (ms) | HL / Native |"
+    )
+    .unwrap();
+    writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|---:|").unwrap();
+    for ht in &hl.concurrent_tps {
+        if let Some(nt) = nat
+            .concurrent_tps
+            .iter()
+            .find(|n| n.workload == ht.workload && n.vcpus == ht.vcpus)
+        {
+            let pct_native = if nt.tps > 0.0 {
+                (ht.tps / nt.tps) * 100.0
+            } else {
+                0.0
+            };
+            let lat_ratio = if nt.tx_latency.p50_ms > 0.0 {
+                ht.tx_latency.p50_ms / nt.tx_latency.p50_ms
+            } else {
+                0.0
+            };
+            writeln!(
+                out,
+                "| `{}` | {} | {} | {:.1} | {:.1} | {:.1}% | {:.3} | {:.3} | {:.2}x |",
+                ht.workload,
+                ht.vcpus,
+                ht.clients,
+                ht.tps,
+                nt.tps,
+                pct_native,
+                ht.tx_latency.p50_ms,
+                nt.tx_latency.p50_ms,
+                lat_ratio,
+            )
+            .unwrap();
+        }
     }
 }
 
