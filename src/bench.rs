@@ -129,9 +129,9 @@ impl TargetServer {
         }
     }
 
-    fn snapshot_telemetry(&self) -> (u64, Option<SmpExitTelemetry>) {
+    async fn sync_telemetry(&self) -> (u64, Option<SmpExitTelemetry>) {
         match self {
-            Self::Hyperlight(s) => s.snapshot_telemetry(),
+            Self::Hyperlight(s) => s.sync_telemetry().await,
             Self::Native(_) => (0, None),
         }
     }
@@ -452,7 +452,7 @@ async fn bench_cold_boot(
             drop(client);
         }
 
-        let (steps, smp_opt) = server.snapshot_telemetry();
+        let (steps, smp_opt) = server.sync_telemetry().await;
         total_steps += steps;
         if let Some(smp) = smp_opt {
             smp_accum.add_assign(smp);
@@ -631,7 +631,7 @@ async fn run_parallel_query_cell(
     let mut samples_ns = Vec::with_capacity(iters);
     let mut digest_hex = String::new();
 
-    let (steps_before, smp_before) = server.snapshot_telemetry();
+    let (steps_before, smp_before) = server.sync_telemetry().await;
     let cpu_before = server.capture_cpu();
     let batch_t0 = Instant::now();
 
@@ -670,7 +670,7 @@ async fn run_parallel_query_cell(
     let batch_wall_s = batch_t0.elapsed().as_secs_f64().max(1e-9);
     let batch_wall_ms = batch_wall_s * 1_000.0;
     let cpu_after = server.capture_cpu();
-    let (steps_after, smp_after) = server.snapshot_telemetry();
+    let (steps_after, smp_after) = server.sync_telemetry().await;
 
     let latency = LatencyStats::from_nanos(&samples_ns);
     let total_rows = (rows_scanned as f64) * (iters as f64);
@@ -842,7 +842,7 @@ async fn run_concurrent_select_cell(
     }
 
     let barrier = Arc::new(tokio::sync::Barrier::new(n_clients + 1));
-    let (steps_before, smp_before) = server.snapshot_telemetry();
+    let (steps_before, smp_before) = server.sync_telemetry().await;
     let cpu_before = server.capture_cpu();
 
     let mut handles = Vec::with_capacity(n_clients);
@@ -875,7 +875,7 @@ async fn run_concurrent_select_cell(
     let wall_s = wall_t0.elapsed().as_secs_f64().max(1e-9);
     let wall_ms = wall_s * 1_000.0;
     let cpu_after = server.capture_cpu();
-    let (steps_after, smp_after) = server.snapshot_telemetry();
+    let (steps_after, smp_after) = server.sync_telemetry().await;
     drop(live_clients);
 
     let total_txns = (n_clients * txns) as u64;
@@ -941,7 +941,7 @@ async fn run_concurrent_tpcb_cell(
     }
 
     let barrier = Arc::new(tokio::sync::Barrier::new(n_clients + 1));
-    let (steps_before, smp_before) = server.snapshot_telemetry();
+    let (steps_before, smp_before) = server.sync_telemetry().await;
     let cpu_before = server.capture_cpu();
 
     let mut handles = Vec::with_capacity(n_clients);
@@ -1006,7 +1006,7 @@ async fn run_concurrent_tpcb_cell(
     let wall_s = wall_t0.elapsed().as_secs_f64().max(1e-9);
     let wall_ms = wall_s * 1_000.0;
     let cpu_after = server.capture_cpu();
-    let (steps_after, smp_after) = server.snapshot_telemetry();
+    let (steps_after, smp_after) = server.sync_telemetry().await;
     drop(live_clients);
 
     let after_sum: i64 = admin

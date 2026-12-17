@@ -139,6 +139,8 @@ impl Default for PostgresSandboxConfig {
 #[derive(Default)]
 struct SharedTelemetry {
     step_turns: AtomicU64,
+    telemetry_seq: AtomicU64,
+    telemetry_notify: tokio::sync::Notify,
     latest_smp: Mutex<Option<SmpExitTelemetry>>,
     logs: Mutex<String>,
     last_error: Mutex<Option<String>>,
@@ -295,6 +297,19 @@ impl PostgresServer {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         (steps, smp)
+    }
+
+    /// Wait (outside timed benchmark windows) for any active guest `step()` turn
+    /// to reach its `Yield` boundary and publish SMP exit counters, then snapshot.
+    pub async fn sync_telemetry(&self) -> (u64, Option<SmpExitTelemetry>) {
+        if self.vcpus >= 2 && !self.stop_flag.load(Ordering::Acquire) {
+            let seq = self.telemetry.telemetry_seq.load(Ordering::Acquire);
+            let notified = self.telemetry.telemetry_notify.notified();
+            if self.telemetry.telemetry_seq.load(Ordering::Acquire) == seq {
+                let _ = tokio::time::timeout(Duration::from_millis(25), notified).await;
+            }
+        }
+        self.snapshot_telemetry()
     }
 
     /// Flush shared buffers via `CHECKPOINT` (best-effort), wake the VM driver
@@ -554,6 +569,8 @@ fn update_smp_stats(sb: &AppSandbox, telemetry: &SharedTelemetry) {
             .latest_smp
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(SmpExitTelemetry::from(st));
+        telemetry.telemetry_seq.fetch_add(1, Ordering::Release);
+        telemetry.telemetry_notify.notify_waiters();
     }
     #[cfg(not(all(
         feature = "smp",
@@ -564,7 +581,9 @@ fn update_smp_stats(sb: &AppSandbox, telemetry: &SharedTelemetry) {
         )
     )))]
     {
-        let _ = (sb, telemetry);
+        let _ = sb;
+        telemetry.telemetry_seq.fetch_add(1, Ordering::Release);
+        telemetry.telemetry_notify.notify_waiters();
     }
 }
 

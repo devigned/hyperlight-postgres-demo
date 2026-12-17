@@ -20,7 +20,7 @@ whp-smp = ["smp", "hyperlight-unikraft/smp-embedded-guest"]
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
-hyperlight-unikraft = { git = "https://github.com/devigned/hyperlight-unikraft.git", rev = "1ce883c7b8cc18dfac9bf0e8142e50d4ed99ca87", default-features = false }
+hyperlight-unikraft = { git = "https://github.com/devigned/hyperlight-unikraft.git", rev = "2dd16d4cb5e9a3ec7de79e5ba0181bd6a0a5ae6f", default-features = false }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
