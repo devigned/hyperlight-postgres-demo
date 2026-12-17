@@ -8,18 +8,19 @@ persistence, and head-to-head native host benchmarking.
 
 ## Architecture
 
-Unikraft on `plat/hyperlight` (`smp/perf-v3`) is a single-address-space
+Unikraft on `plat/hyperlight` (`smp/perf-v4`) is a single-address-space
 (`kernel_vas`) unikernel: `fork()` without `CLONE_VM` returns `-ENOTSUP`, while
-`vfork() + execve()` of `ET_DYN` PIE binaries (with `mmap_roshare` read-only
-`ramfs` ELF frame caching), shared-address `SYS_futex` (`sem_init(pshared=1)`),
-`epoll` + `signalfd`, `ramfs`/`hostfs`, and unpinned per-vCPU `libhostsock` TCP
-(`G2H[cpu]`) run across `1..=8` vCPUs.
+`vfork() + execve()` of `ET_DYN` PIE binaries (with `2 MiB` BBM-safe
+`mmap_roshare` ELF frame caching, reader-shared `dentry`/`ramfs` locks, per-CPU
+`fallocbuddy` frame magazines, and wake-one `uk_mutex`), shared-address
+`SYS_futex` (`sem_init(pshared=1)`), `epoll` + `signalfd`, `ramfs`/`hostfs`, and
+unpinned per-vCPU `libhostsock` TCP (`G2H[cpu]`) run across `1..=8` vCPUs.
 
 ```mermaid
 flowchart LR
     Client["psql / tokio-postgres\n127.0.0.1:15432"] <-->|"TCP v3 wire"| HostNet["Hyperlight Host\nhostnet (G2H[0..7]) + hostfs"]
     subgraph VM["Hyperlight SMP Micro-VM (1..8 vCPUs, kernel_vas)"]
-        PM["postmaster\nvfork + execve (mmap_roshare)"]
+        PM["postmaster\nvfork + execve (2 MiB mmap_roshare)"]
         BE["BackendMain\nvCPUs 0..7 (unpinned TCP)"]
         PW["ParallelWorkerMain\nvCPUs 0..7"]
         SHM["Anonymous mmap Shmem\n+ 64 MiB DSM Arena"]
@@ -38,7 +39,7 @@ SMP without kernel changes:
 - **`vfork() + execv()` child launch (`launch_backend.c`):** `postmaster`
   serializes `BackendParameters` before `vfork()` and invokes `execv()` without
   mutating parent state, while Unikraft's `mmap_roshare` shares `/bin/postgres`
-  `.text`/`.rodata` physical frames across processes.
+  `.text`/`.rodata` physical frames (`2 MiB` block leaves) across processes.
 - **Zero-syscall `PGSharedMemoryReAttach` (`sysv_shmem.c`):** `postmaster`
   maps main shared memory with `mmap(MAP_SHARED | MAP_ANONYMOUS)`; child
   processes access `UsedShmemSegAddr` directly in `kernel_vas` and never
@@ -121,36 +122,43 @@ HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
 Pass `--backend hyperlight` (default), `--backend native`, or `--compare-native`
 (`--backend both`).
 
-## Summary of Apple Silicon HVF vs. Native Results (`Apple M1 Max`, `smp/perf-v3`)
+## Summary of Apple Silicon HVF vs. Native Results (`Apple M1 Max`, `smp/perf-v4`)
 
-Full tables, VM-exit counters, `smp/review-v2` -> `smp/perf-v3` comparisons, and
-optimization analysis are in
+Full tables, VM-exit counters, `smp/review-v2` -> `smp/perf-v3` -> `smp/perf-v4`
+progression, and optimization analysis are in
 [`benchmarks/macos-hvf-postgres-smp-report.md`](benchmarks/macos-hvf-postgres-smp-report.md).
 
 | Workload | `N = 1` (HL / Native) | `N = 2` (HL / Native) | `N = 4` (HL / Native) | `N = 8` (HL / Native) |
 |---|---|---|---|---|
-| Cold-boot to `SELECT 1` p50 | `68.35 ms` / `41.94 ms` (`1.63x`) | `65.47 ms` / `41.81 ms` (`1.57x`) | `66.08 ms` / `39.90 ms` (`1.66x`) | `69.71 ms` / `41.84 ms` (`1.67x`) |
-| `parallel-agg` (`600k` rows) p50 | `308.29 ms` / `268.80 ms` (`87.3%`) | `163.37 ms` / `142.07 ms` (`87.0%`) | `108.15 ms` / `75.07 ms` (`70.0%`) | `165.31 ms` / `42.87 ms` (`26.1%`) |
-| `parallel-hash-join` (`600k` rows) p50 | `359.07 ms` / `307.75 ms` (`85.6%`) | `179.80 ms` / `163.78 ms` (`91.7%`) | `116.10 ms` / `86.35 ms` (`74.3%`) | `180.24 ms` / `47.50 ms` (`25.8%`) |
-| `pgbench-select` (`4` TCP clients) TPS | `11.6` / `52.5` | `21.2` / `58.3` | `37.0` / `93.9` | `27.8` / `96.4` |
-| `pgbench-tpcb` (`8` TCP clients, RW) TPS | `4,027.8` / `36,952.6` | `4,547.2` / `33,414.3` | `4,178.8` / `33,260.9` | `2,138.3` / `34,895.1` |
+| Cold-boot to `SELECT 1` p50 | `61.50 ms` / `38.94 ms` (`1.58x`) | `65.49 ms` / `41.52 ms` (`1.58x`) | `63.37 ms` / `41.69 ms` (`1.52x`) | `63.84 ms` / `41.48 ms` (`1.54x`) |
+| `parallel-agg` (`600k` rows) p50 | `311.21 ms` / `271.82 ms` (`87.4%`) | `164.72 ms` / `142.26 ms` (`86.6%`) | `104.68 ms` / `74.40 ms` (`71.2%`) | `179.89 ms` / `41.91 ms` (`23.8%`) |
+| `parallel-hash-join` (`600k` rows) p50 | `360.76 ms` / `311.62 ms` (`86.4%`) | `180.30 ms` / `163.98 ms` (`90.7%`) | `112.74 ms` / `84.80 ms` (`75.2%`) | `169.89 ms` / `46.67 ms` (`27.6%`) |
+| `pgbench-select` (`4` TCP clients) TPS | `11.5` / `52.1` | `20.4` / `58.9` | `39.4` / `81.7` | `38.2` / `94.8` |
+| `pgbench-tpcb` (`8` TCP clients, RW) TPS | `4,025.9` / `38,618.6` | `4,861.7` / `32,891.4` | `4,303.2` / `29,786.7` | `2,262.7` / `35,426.8` |
 
-### Key Takeaways (`smp/perf-v3`)
+### Key Takeaways (`smp/perf-v4`)
 
-- **Near-native compute & fast SMP cold boot:** Hyperlight reaches **`85.6%–91.7%`**
-  of native analytical throughput at `1–2` vCPUs (`2.00x` scaling at `2`v) and
-  **`70.0%–74.3%`** at `4` vCPUs (`5.59M rows/s`, `2.85x–3.09x` vs `1`v), while
-  `mmap_roshare` + `G2H[cpu]` sockets cut `2–8`-vCPU micro-VM cold boot to
-  **`65.47–69.71 ms`** (`1.52x–1.60x` faster than `smp/review-v2`).
-- **Unpinned multi-vCPU TCP scaling:** Routing `libhostsock` sends over
-  per-vCPU `G2H[cpu]` lanes unpins `BackendMain` sessions across all vCPUs,
-  lifting `4`-vCPU `pgbench-select` by **`1.46x`** (`37.0 TPS`, `91.16 ms` p50,
-  `70.5%` of equal-core native) and `2–4`-vCPU `pgbench-tpcb` by
-  **`1.43x–1.52x`** (`4,547.2 TPS`, `3.497 ms` p50, `Halt = 1`).
-- **Next bottlenecks isolated:** Pooling warm PostgreSQL parallel workers (to
-  skip per-query `EXEC_BACKEND` `ld-musl` relocation and `SubPostmasterMain`
-  catalog init across `8` vCPUs) and yielding early on contended `s_lock()`
-  spinlocks under `8`-client RW OLTP.
+- **Near-native compute & `~61–65 ms` cold boot (`1–8` vCPUs):** Hyperlight
+  reaches **`86.4%–90.7%`** of native analytical throughput at `1–2` vCPUs
+  (`2.00x` scaling at `2`v) and **`71.2%–75.2%`** at `4` vCPUs (`5.74M rows/s`,
+  `2.97x–3.20x` vs `1`v), while `2 MiB` `mmap_roshare` + `G2H[cpu]` sockets bring
+  `1–8`-vCPU micro-VM cold boot to **`61.50–65.49 ms`** (`1.60x–1.66x` faster
+  `4–8`v boot than `smp/review-v2`; `-7.77 MiB` `1`v / `-23.03` to `-23.67 MiB`
+  `2–8`v host RSS vs. `smp/review-v2`, `-6.75 MiB` vs. `smp/perf-v3`).
+- **Multi-session `8`-vCPU scaling (`+37.4%` over `smp/perf-v3`):** Reader-shared
+  `dentry`/`ramfs` locks, per-CPU `fallocbuddy` magazines, wake-one `uk_mutex`,
+  and unpinned `G2H[cpu]` TCP lift `8`-vCPU `pgbench-select` from `22.2 -> 27.8 -> 38.2 TPS`
+  (**`1.72x`** total gain, `73.3%` of equal-session `N = 1` native) and `2–4`-vCPU
+  `pgbench-tpcb` to **`4,861.7 TPS` / `4,303.2 TPS`** (`1.48x–1.63x` over
+  `smp/review-v2`).
+- **Remaining `8`-vCPU bottlenecks isolated to guest PostgreSQL & OLTP spinlocks:**
+  A `64`-row `7`-worker `EXPLAIN (ANALYZE)` probe shows **`~125 ms`** of
+  `8`-vCPU single-query `Gather` (`169.89–179.89 ms`) is spent in serial
+  `postmaster` `vfork()` + dynamic `ld-musl` PIE relocation + `InitPostgres()`
+  catalog bootstrap, while the `600k`-row `8`-way scan itself takes only
+  **`~45–55 ms`** (matching native's `41.91–46.67 ms`). Warm parallel worker
+  pooling in `guest-postgres` and early `sched_yield()` in contended `s_lock()`
+  spinlocks are the next levers.
 
 ## Testing and Linting
 
