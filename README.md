@@ -4,17 +4,21 @@ Run upstream PostgreSQL 17.4 inside a Hyperlight + Unikraft multi-vCPU micro-VM
 (`1..=8` vCPUs), speaking the standard PostgreSQL v3 TCP wire protocol (`psql`,
 `tokio-postgres`) with parallel query execution (`Gather`, `Parallel Seq Scan`,
 `Parallel Aggregate`, `Parallel Hash Join`), optional `hostfs`-backed `PGDATA`
-persistence, and head-to-head native host benchmarking.
+persistence, and head-to-head native host benchmarking across macOS HVF, Linux
+KVM, and Linux MSHV.
 
 ## Architecture
 
-Unikraft on `plat/hyperlight` (`smp/perf-v4`) is a single-address-space
+Unikraft on `plat/hyperlight` (`smp/perf-v5`) is a single-address-space
 (`kernel_vas`) unikernel: `fork()` without `CLONE_VM` returns `-ENOTSUP`, while
 `vfork() + execve()` of `ET_DYN` PIE binaries (with `2 MiB` BBM-safe
-`mmap_roshare` ELF frame caching, reader-shared `dentry`/`ramfs` locks, per-CPU
-`fallocbuddy` frame magazines, and wake-one `uk_mutex`), shared-address
-`SYS_futex` (`sem_init(pshared=1)`), `epoll` + `signalfd`, `ramfs`/`hostfs`, and
-unpinned per-vCPU `libhostsock` TCP (`G2H[cpu]`) run across `1..=8` vCPUs.
+`mmap_roshare` ELF frame caching, per-process `mmap_owner` VMA teardown,
+generation-skipped + batched `munmap` TLB shootdowns, zero-lock empty-queue
+signal delivery, adaptive spin-then-park `uk_mutex`/`uk_rwlock`/`futex`,
+reader-shared `dentry`/`ramfs` locks, and per-CPU `fallocbuddy` magazines),
+shared-address `SYS_futex` (`sem_init(pshared=1)`), `epoll` + `signalfd`,
+`ramfs`/`hostfs`, and unpinned per-vCPU `libhostsock` TCP (`G2H[cpu]`) with
+immediate SMP host notification run across `1..=8` vCPUs.
 
 ```mermaid
 flowchart LR
@@ -48,11 +52,11 @@ SMP without kernel changes:
   anonymous `mmap` arena managed by a spinlock-guarded `16 KiB` page bitmap,
   avoiding file-backed `mmap` (`-ENODEV` under SMP) and per-child `mmap_owner`
   VMA teardown when parallel workers exit.
-- **Cooperative SMP scheduling (`miscadmin.h`, `latch.c`, `execParallel.c`, `parallel.c`):**
-  periodic `sched_yield()` in `CHECK_FOR_INTERRUPTS()`, `sigpending()` signal
-  flushing with `10 ms` bounded `epoll_wait()` slices, and worker-attach
+- **Cooperative SMP scheduling (`miscadmin.h`, `execParallel.c`, `parallel.c`):**
+  periodic `sched_yield()` in `CHECK_FOR_INTERRUPTS()` and worker-attach
   synchronization let Unikraft's cooperative scheduler (`ukschedcoop`) distribute
-  both `BackendMain` sessions and `ParallelWorkerMain` workers across all vCPUs.
+  both `BackendMain` sessions and `ParallelWorkerMain` workers across all vCPUs
+  without guest `epoll_wait()` or `WaitLatch()` polling workarounds.
 
 ## Prerequisites
 
@@ -120,45 +124,63 @@ HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
 ```
 
 Pass `--backend hyperlight` (default), `--backend native`, or `--compare-native`
-(`--backend both`).
+(`--backend both`). Add `--tpcb-steady-secs 3.0 --isolate-server` to measure
+sustained TPC-B throughput with isolated VM process (`server_cpu`) vs. benchmark
+client (`client_cpu`) accounting.
 
-## Summary of Apple Silicon HVF vs. Native Results (`Apple M1 Max`, `smp/perf-v4`)
+## Summary of Apple Silicon HVF vs. Native Results (`Apple M1 Max`, `smp/perf-v5`)
 
-Full tables, VM-exit counters, `smp/review-v2` -> `smp/perf-v3` -> `smp/perf-v4`
-progression, and optimization analysis are in
-[`benchmarks/macos-hvf-postgres-smp-report.md`](benchmarks/macos-hvf-postgres-smp-report.md).
+Full tables, VM-exit counters, `1, 2, 4, 6, 7, 8`-vCPU steady-state scaling, and
+`smp/review-v2` -> `smp/perf-v5` progression are in
+[`benchmarks/macos-hvf-postgres-smp-report.md`](benchmarks/macos-hvf-postgres-smp-report.md),
+and matched Linux x86-64 `/dev/kvm` and `/dev/mshv` benchmarks are in
+[`benchmarks/linux-kvm-mshv-postgres-smp-report.md`](benchmarks/linux-kvm-mshv-postgres-smp-report.md).
 
 | Workload | `N = 1` (HL / Native) | `N = 2` (HL / Native) | `N = 4` (HL / Native) | `N = 8` (HL / Native) |
 |---|---|---|---|---|
-| Cold-boot to `SELECT 1` p50 | `61.50 ms` / `38.94 ms` (`1.58x`) | `65.49 ms` / `41.52 ms` (`1.58x`) | `63.37 ms` / `41.69 ms` (`1.52x`) | `63.84 ms` / `41.48 ms` (`1.54x`) |
-| `parallel-agg` (`600k` rows) p50 | `311.21 ms` / `271.82 ms` (`87.4%`) | `164.72 ms` / `142.26 ms` (`86.6%`) | `104.68 ms` / `74.40 ms` (`71.2%`) | `179.89 ms` / `41.91 ms` (`23.8%`) |
-| `parallel-hash-join` (`600k` rows) p50 | `360.76 ms` / `311.62 ms` (`86.4%`) | `180.30 ms` / `163.98 ms` (`90.7%`) | `112.74 ms` / `84.80 ms` (`75.2%`) | `169.89 ms` / `46.67 ms` (`27.6%`) |
-| `pgbench-select` (`4` TCP clients) TPS | `11.5` / `52.1` | `20.4` / `58.9` | `39.4` / `81.7` | `38.2` / `94.8` |
-| `pgbench-tpcb` (`8` TCP clients, RW) TPS | `4,025.9` / `38,618.6` | `4,861.7` / `32,891.4` | `4,303.2` / `29,786.7` | `2,262.7` / `35,426.8` |
+| Cold-boot to `SELECT 1` p50 | `52.37 ms` / `41.06 ms` (`1.28x`) | `44.37 ms` / `39.70 ms` (`1.12x`) | `44.82 ms` / `42.89 ms` (`1.04x`) | `45.79 ms` / `48.74 ms` (`0.94x`) |
+| `parallel-agg` (`600k` rows) p50 | `307.93 ms` / `271.87 ms` (`88.1%`) | `159.36 ms` / `141.28 ms` (`89.0%`) | `85.38 ms` / `76.04 ms` (`90.2%`) | `55.83 ms` / `42.84 ms` (`77.3%`) |
+| `parallel-hash-join` (`600k` rows) p50 | `356.74 ms` / `309.79 ms` (`86.5%`) | `176.51 ms` / `163.43 ms` (`92.7%`) | `94.34 ms` / `84.90 ms` (`90.4%`) | `61.59 ms` / `49.61 ms` (`79.4%`) |
+| `pgbench-select` (`4` TCP clients) TPS | `11.5` / `52.4` | `22.5` / `57.6` | `43.0` / `91.4` | `73.2` / `95.3` |
+| `pgbench-tpcb` (`8` TCP clients, RW) TPS | `7,359.0` / `31,975.5` | `14,728.9` / `34,024.8` | `18,530.4` / `30,661.9` | `19,483.5` / `27,093.1` |
 
-### Key Takeaways (`smp/perf-v4`)
+### `smp/perf-v4` -> `smp/perf-v5` Cross-Platform `8`-vCPU Progression
 
-- **Near-native compute & `~61–65 ms` cold boot (`1–8` vCPUs):** Hyperlight
-  reaches **`86.4%–90.7%`** of native analytical throughput at `1–2` vCPUs
-  (`2.00x` scaling at `2`v) and **`71.2%–75.2%`** at `4` vCPUs (`5.74M rows/s`,
-  `2.97x–3.20x` vs `1`v), while `2 MiB` `mmap_roshare` + `G2H[cpu]` sockets bring
-  `1–8`-vCPU micro-VM cold boot to **`61.50–65.49 ms`** (`1.60x–1.66x` faster
-  `4–8`v boot than `smp/review-v2`; `-7.77 MiB` `1`v / `-23.03` to `-23.67 MiB`
-  `2–8`v host RSS vs. `smp/review-v2`, `-6.75 MiB` vs. `smp/perf-v3`).
-- **Multi-session `8`-vCPU scaling (`+37.4%` over `smp/perf-v3`):** Reader-shared
-  `dentry`/`ramfs` locks, per-CPU `fallocbuddy` magazines, wake-one `uk_mutex`,
-  and unpinned `G2H[cpu]` TCP lift `8`-vCPU `pgbench-select` from `22.2 -> 27.8 -> 38.2 TPS`
-  (**`1.72x`** total gain, `73.3%` of equal-session `N = 1` native) and `2–4`-vCPU
-  `pgbench-tpcb` to **`4,861.7 TPS` / `4,303.2 TPS`** (`1.48x–1.63x` over
-  `smp/review-v2`).
-- **Remaining `8`-vCPU bottlenecks isolated to guest PostgreSQL & OLTP spinlocks:**
-  A `64`-row `7`-worker `EXPLAIN (ANALYZE)` probe shows **`~125 ms`** of
-  `8`-vCPU single-query `Gather` (`169.89–179.89 ms`) is spent in serial
-  `postmaster` `vfork()` + dynamic `ld-musl` PIE relocation + `InitPostgres()`
-  catalog bootstrap, while the `600k`-row `8`-way scan itself takes only
-  **`~45–55 ms`** (matching native's `41.91–46.67 ms`). Warm parallel worker
-  pooling in `guest-postgres` and early `sched_yield()` in contended `s_lock()`
-  spinlocks are the next levers.
+Rows 1–5 compare canonical `1, 2, 4, 8`-vCPU `--compare-native` sweeps; row 6
+compares `3.0 s` `--isolate-server` steady-state runs (Linux updated-patch
+`45aeebc1` numbers are in [`benchmarks/linux-kvm-mshv-postgres-smp-report.md`](benchmarks/linux-kvm-mshv-postgres-smp-report.md)):
+
+| `8`-vCPU Metric | macOS HVF (`v4 -> v5`) | Linux KVM (`v4 -> v5`, `26bed54a`) | Linux MSHV (`v4 -> v5`, `26bed54a`) |
+|---|---|---|---|
+| Cold-boot to `SELECT 1` p50 | `63.84 -> 45.79 ms` (**`1.39x`**, `0.94x` Native) | `154.98 -> 96.10 ms` (**`1.61x`**, `-76.6%` exits) | `152.25 -> 77.87 ms` (**`1.96x`**, `-80.0%` exits) |
+| `parallel-agg` (`600k` rows) p50 | `179.89 -> 55.83 ms` (**`3.22x`**, `77.3%` Native) | `257.70 -> 115.50 ms` (**`2.23x`**, `69.4%` Native) | `266.21 -> 118.37 ms` (**`2.25x`**, `62.2%` Native) |
+| `parallel-hash-join` (`600k` rows) p50 | `169.89 -> 61.59 ms` (**`2.76x`**, `79.4%` Native) | `290.16 -> 134.76 ms` (**`2.15x`**, `62.1%` Native) | `290.10 -> 140.36 ms` (**`2.07x`**, `61.0%` Native) |
+| `pgbench-select` (`4` TCP clients) TPS | `38.2 -> 73.2 TPS` (**`1.92x`**, `76.8%` Native) | `22.1 -> 35.2 TPS` (**`1.60x`**, `61.2%` Native) | `19.4 -> 32.2 TPS` (**`1.66x`**, `56.8%` Native) |
+| `pgbench-tpcb` (`320` txns, RW) TPS | `2,262.7 -> 19,483.5 TPS` (**`8.61x`**, `71.9%` Native) | `1,612.2 -> 8,342.2 TPS` (**`5.17x`**, `20.2%` Native) | `1,949.8 -> 7,547.0 TPS` (**`3.87x`**, `21.2%` Native) |
+| `pgbench-tpcb-steady` (`3.0 s`, isolated) | `1,233.9 -> 30,149.8 TPS` (**`24.44x`**; `35,892.8` at `6`v) | `2,298.4 -> 7,029.7 TPS` (**`3.06x`**; `14,125.6` at `4`v) | `TIMEOUT -> 3,378.1 TPS` (**Fixed**; `8,127.4` at `4`v) |
+
+### Key Takeaways (`smp/perf-v5`)
+
+- **Monotonic `1 -> 8`-vCPU analytical scaling (`77%–94%` of Native on HVF):**
+  Zero-lock empty-queue `uk_signal_deliver()`, per-table `sigaction` spinlocks,
+  per-process `mmap_owner` VMA lists, and batched `munmap` TLB shootdowns
+  eliminate the `8`-vCPU `Gather` bottleneck across all three hypervisors:
+  Apple Silicon HVF reaches **`88.1%–94.4%`** of native analytical throughput at
+  `2–4` vCPUs and **`77.3%–79.4%`** at `8` vCPUs (`55.83 ms` `parallel-agg`,
+  **`5.52x`** vs `1`v; `61.59 ms` `parallel-hash-join`, **`5.79x`** vs `1`v),
+  while Linux KVM and MSHV match Native's `4.1x–4.6x` `8`-core scaling ratio
+  (**`2.07x–2.29x` faster** than `smp/perf-v4`).
+- **Sub-`46 ms` SMP micro-VM cold boot (`0.94x` Native at `8`v HVF):** `2–8`-vCPU
+  Apple Silicon HVF cold boot to `SELECT 1;` drops to **`44.37–45.79 ms`** p50
+  (`175,744 KiB` Max RSS vs. `416,464 KiB` Native), while Linux MSHV and KVM
+  `2–8`-vCPU cold boot drop to **`73.64–77.87 ms`** and **`83.17–96.10 ms`**
+  (`-75.4%` to `-80.9%` VM exits).
+- **Order-of-magnitude multi-vCPU OLTP throughput:** Immediate SMP
+  `hl_async_enqueue` host notification and busy-BSP `0xf4` syscall-exit draining
+  lift `8`-vCPU HVF `pgbench-tpcb` **`8.61x`** (`2,262.7 -> 19,483.5 TPS`,
+  `71.9%` of Native) and sustained `3.0 s` `pgbench-tpcb-steady` to
+  **`35,892.8 TPS`** at `6` vCPUs (`107,728` txns in `3.0 s`, `1.14 ms` p50) and
+  **`30,149.8 TPS`** at `8` vCPUs (`24.44x` above `smp/perf-v4` isolated).
 
 ## Testing and Linting
 
