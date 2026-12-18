@@ -61,18 +61,26 @@ and multi-vCPU `libhostsock` TCP across `1..=8` vCPUs:
 2. **Hyperlight + Unikraft `smp/perf-v5` Kernel & Host Primitives (`bc720125` / `bb908735` / `ada50833`):**
    - **Zero-lock `uk_signal_deliver()` fast path & per-table `sigaction` spinlocks (`deliver.c`, `signal.c`):**
      Syscall exit checks `sigqueue.pending != 0` before touching any signal lock
-     (eliminating `128` global `sigaction_lock` acquisitions per syscall across
-     `8` vCPUs) and isolates `sigaction` state per process table.
-   - **Immediate SMP `hl_async_enqueue` notification, busy-BSP `0xf4` syscall-exit drain, & signal-vs-`epoll_wait` closure (`plat/hyperlight`, `vfscore`):**
-     Guest-to-host socket notifications flush immediately under SMP, CPU 0
-     drains pending `0xf4` async completions on syscall exit without waiting to
-     go idle, and `epoll_wait` re-checks pending signals atomically before block,
-     retiring all guest `latch.c`/`parallel.c` polling timeouts.
-   - **Generation-skipped + batched `munmap` TLB shootdowns, per-process `mmap_owner` VMA lists, & adaptive spin-then-park locks (`vma.c`, `mutex.c`, `rwlock.c`, `futex.c`):**
-     Process exit tears down owned VMAs in `O(owned)` without scanning shared
-     `kernel_vas` mappings and batches cross-CPU TLB shootdowns into one epoch;
-     contended `uk_mutex`, `uk_rwlock`, and `futex` spin briefly (`YIELD`/`PAUSE`)
-     before parking; and `vfork` wakes the child directly without blocking IPIs.
+     (eliminating `128` `sigaction_lock` + `64` `tid_lock` acquisitions per
+     syscall exit on every vCPU) and isolates `sigaction` state per process
+     table.
+   - **Immediate SMP `hl_async_enqueue` notification, busy-BSP `0xf4` syscall-exit drain, & signal-vs-`epoll_wait` closure (`signal/{deliver.c,signal.c}`, `ukfile/pollqueue.h`, `uksched/wait.h`):**
+     Guest-to-host socket notifications flush immediately under SMP and CPU 0
+     drains pending `0xf4` async completions on syscall exit in `plat/hyperlight`
+     without waiting to go idle, while `pollqueue` and
+     `uk_thread_block_interruptible_until` re-check pending signals atomically
+     before block, retiring all guest `latch.c`/`parallel.c` polling timeouts.
+   - **Owner-`cpumask`-scoped + ranged `munmap` TLB shootdowns, augmented VMA RB-trees, post-`vfork` AP migration, & SMP lock/table scaling (`vmem.c`, `paging.c`, `execve.c`, `sched.c`, `fdtab.c`, `pipe.c`, `futex.c`, `smp.h`, `x86/smp.c`):**
+     Augmented `rb_max_gap` VMA RB-trees and per-owner VMA lists (`vmem.c`) tear
+     down owned VMAs in `O(owned)` without scanning shared `kernel_vas`
+     mappings; `paging.c` scopes `munmap` TLB shootdowns (`tlbi vaae1is` /
+     `invlpg`) to `owner->cpumask` after `execve_ctx_switch` migrates
+     post-`vfork` children to an AP (`execve.c`, `sched.c`), retains empty L1
+     page tables lazily, and releases physical frames outside the page-table
+     lock; `fdtab.c` walks open descriptors via bitmaps, `pipe.c` uses a
+     `pipe_node` spinlock with edge-gated `POLLOUT`, `futex.c` aligns `futex_ht`
+     to `64`-byte cache lines, and `x86_64` uses a FIFO ticket `uk_smp_lock`
+     with hoisted `ukplat_smp_poll_cpu` (`smp.h`, `x86/smp.c`).
    - **Stage-1 `2 MiB` `mmap_roshare`, reader-shared VFS/`ramfs` locks, `fallocbuddy` magazines, & unpinned `G2H[cpu]` TCP (`smp/perf-v3`–`v4`):**
      Read-only `/usr/local/pgsql/bin/postgres` segments share cached frames across
      processes, `dentry`/`ramfs` lookups run shared-reader, per-CPU `32`-frame
@@ -289,10 +297,16 @@ separate guest VM CPU (`Server CPU %`) from the `8` host `tokio-postgres` tasks
    `vfork() + execve()` worker lifecycles. `smp/perf-v5` proved that almost all
    of that `~125 ms` lived inside Unikraft kernel lock and VMA contention rather
    than PostgreSQL userspace `InitPostgres()` work:
-   - Eliminating the `128` global `sigaction_lock` acquisitions per syscall exit
-     when `sigqueue.pending == 0` (`deliver.c`), isolating per-table `sigaction`
-     locks, tracking per-process `mmap_owner` VMA lists, batching `munmap` TLB
-     shootdowns, and spinning briefly before parking in `uk_mutex`/`uk_rwlock`/`futex`
+   - Eliminating the `128` `sigaction_lock` + `64` `tid_lock` acquisitions per
+     syscall exit on every vCPU when `sigqueue.pending == 0` (`deliver.c`),
+     isolating per-table `sigaction` locks (`signal.c`), maintaining augmented
+     `rb_max_gap` VMA RB-trees + per-owner VMA lists (`vmem.c`), scoping ranged
+     `munmap` TLB shootdowns (`tlbi vaae1is`) to `owner->cpumask` with lazy L1
+     page-table retention and out-of-lock frame release (`paging.c`) after
+     post-`vfork` `execve` AP migration (`execve.c`, `sched.c`), walking
+     `fdtab` via bitmaps (`fdtab.c`), guarding pipes with `pipe_node` spinlocks
+     + edge-gated `POLLOUT` (`pipe.c`), and aligning `futex_ht` to `64`-byte
+     cache lines (`futex.c`)
      cut `8`-vCPU `parallel-agg` to **`55.83 ms`** (`54.64 ms` min, **`5.52x`** vs
      `1`v, **`77.3%`** of Native `42.84 ms`) and `parallel-hash-join` to
      **`61.59 ms`** (`59.32 ms` min, **`5.79x`** vs `1`v, **`79.4%`** of Native

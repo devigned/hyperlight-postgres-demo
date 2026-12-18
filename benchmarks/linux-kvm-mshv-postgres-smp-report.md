@@ -296,7 +296,7 @@ patch (`45aeebc1…`, with the obsolete `latch.c` `10 ms` `epoll_wait()` +
 | `4`-vCPU `pgbench-tpcb` (`320`-txn) TPS | `3,067.5 TPS` | `9,514.3` / `10,803.2 TPS` | **`3.10x–3.52x` TPS** (`2.03 ms` p50) | `2,448.5 TPS` | `5,984.0` / `7,370.2 TPS` | **`2.44x–3.01x` TPS** (`3.20 ms` p50) |
 | `8`-vCPU `pgbench-tpcb` (`320`-txn) TPS | `1,612.2 TPS` | `8,342.2` / `9,026.0 TPS` | **`5.17x–5.60x` TPS** (`3.33 ms` p50) | `1,949.8 TPS` | `7,547.0` / `5,824.5 TPS` | **`3.87x` TPS** (`4.66 ms` p50) |
 | `4`-vCPU `pgbench-tpcb-steady` (`3.0 s`) TPS | `4,476.4 TPS` | `11,511.1` / `14,125.6 TPS` | **`2.57x–3.16x` TPS** (`2.51 ms` p50) | `4,126.7 TPS` | `8,127.4` / `7,410.7 TPS` | **`1.97x` TPS** (`4.31 ms` p50) |
-| `8`-vCPU `pgbench-tpcb-steady` (`3.0 s`) TPS | `2,298.4 TPS` | `7,029.7` / `7,089.0 TPS` | **`3.06x–3.08x` TPS** (`5.24 ms` p50) | `TIMEOUT (>180s)` | `3,378.1` / `3,388.8 TPS` | **Fixed (`9.26–9.32 ms` p50)** |
+| `8`-vCPU `pgbench-tpcb-steady` (`3.0 s`) TPS | `2,298.4 TPS` | `7,029.7` / `7,089.0 TPS` | **`3.06x–3.08x` TPS** (`5.24 ms` p50) | `TIMEOUT (>180s)` | `3,378.1` / `3,388.8 TPS` | **Fixed (`9.25–9.32 ms` p50)** |
 
 ### 4.2 Root-Cause Resolution & Cross-Hypervisor Observations
 
@@ -304,14 +304,20 @@ patch (`45aeebc1…`, with the obsolete `latch.c` `10 ms` `epoll_wait()` +
    Under `smp/perf-v4`, `8`-vCPU `parallel-agg` inverted (`155.49 -> 257.70 ms`
    on KVM; `159.69 -> 266.21 ms` on MSHV) and `8`-vCPU MSHV `pgbench-tpcb-steady`
    stalled across `8` busy vCPUs (`CPL=0, IF=0`) contending on Unikraft's global
-   `sigaction_lock` (`128` acquisitions per syscall exit in `uk_signal_deliver()`)
-   alongside `0xf2` `SYNC_VECTOR` cross-CPU TLB shootdowns (`14,433–15,527`
-   `Signal MSIs` per query). Adding the zero-lock `sigqueue.pending == 0` fast
-   path, per-table `sigaction` spinlocks, FIFO `x86_64` ticket locks with hoisted
-   `ukplat_smp_poll_cpu`, generation-skipped + batched `munmap` TLB shootdowns,
-   and per-process `mmap_owner` VMA lists cut `8`-vCPU `Signal MSIs` by
-   **`-77.0%` to `-84.8%`** (`14,733 -> 3,388` on KVM; `14,433 -> 2,241` on MSHV)
-   and restored monotonic analytical scaling across `1 -> 2 -> 4 -> 6 -> 7 -> 8`
+   `sigaction_lock` (`128` `sigaction_lock` + `64` `tid_lock` acquisitions per
+   syscall exit on every vCPU in `uk_signal_deliver()`) alongside `0xf2`
+   `SYNC_VECTOR` cross-CPU TLB shootdowns (`14,433–15,527` `Signal MSIs` per
+   query). Adding the zero-lock `sigqueue.pending == 0` fast path (`deliver.c`),
+   per-table `sigaction` spinlocks (`signal.c`), `x86_64` FIFO ticket
+   `uk_smp_lock` with hoisted `ukplat_smp_poll_cpu` (`smp.h`, `x86/smp.c`),
+   owner-`cpumask`-scoped + ranged `munmap` TLB shootdowns (`invlpg`) with lazy
+   L1 page-table retention and out-of-lock frame release (`paging.c`) after
+   post-`vfork` `execve` AP migration (`execve.c`, `sched.c`), augmented
+   `rb_max_gap` VMA RB-trees + per-owner VMA lists (`vmem.c`), bitmap `fdtab`
+   walks (`fdtab.c`), `pipe_node` spinlocks + edge-gated `POLLOUT` (`pipe.c`),
+   and `64`-byte cache-aligned `futex_ht` (`futex.c`) cut `8`-vCPU `Signal MSIs`
+   by **`-77.0%` to `-84.8%`** (`14,733 -> 3,388` on KVM; `14,433 -> 2,241` on
+   MSHV) and restored monotonic analytical scaling across `1 -> 2 -> 4 -> 6 -> 7 -> 8`
    vCPUs (**`4.16x–4.58x`** on KVM vs Native's `4.26x–4.46x`, and
    **`4.08x–4.32x`** on MSHV vs Native's `4.14x–4.29x` — matching Native's own
    `8`-core Xeon memory-bandwidth scaling ratio).

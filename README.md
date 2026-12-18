@@ -12,13 +12,16 @@ KVM, and Linux MSHV.
 Unikraft on `plat/hyperlight` (`smp/perf-v5`) is a single-address-space
 (`kernel_vas`) unikernel: `fork()` without `CLONE_VM` returns `-ENOTSUP`, while
 `vfork() + execve()` of `ET_DYN` PIE binaries (with `2 MiB` BBM-safe
-`mmap_roshare` ELF frame caching, per-process `mmap_owner` VMA teardown,
-generation-skipped + batched `munmap` TLB shootdowns, zero-lock empty-queue
-signal delivery, adaptive spin-then-park `uk_mutex`/`uk_rwlock`/`futex`,
-reader-shared `dentry`/`ramfs` locks, and per-CPU `fallocbuddy` magazines),
-shared-address `SYS_futex` (`sem_init(pshared=1)`), `epoll` + `signalfd`,
-`ramfs`/`hostfs`, and unpinned per-vCPU `libhostsock` TCP (`G2H[cpu]`) with
-immediate SMP host notification run across `1..=8` vCPUs.
+`mmap_roshare` ELF frame caching, augmented `rb_max_gap` VMA RB-trees +
+per-owner VMA lists, owner-`cpumask`-scoped + ranged `munmap` TLB shootdowns
+with post-`vfork` `execve` AP migration, lazy L1 page-table retention +
+out-of-lock frame release, zero-lock empty-queue signal delivery, bitmap
+`fdtab` walks, `pipe_node` spinlocks + edge-gated `POLLOUT`, `64`-byte
+cache-aligned `futex_ht`, `x86_64` FIFO ticket `uk_smp_lock` + hoisted
+`ukplat_smp_poll_cpu`, reader-shared `dentry`/`ramfs` locks, and per-CPU
+`fallocbuddy` magazines), shared-address `SYS_futex` (`sem_init(pshared=1)`),
+`epoll` + `signalfd`, `ramfs`/`hostfs`, and unpinned per-vCPU `libhostsock` TCP
+(`G2H[cpu]`) with immediate SMP host notification run across `1..=8` vCPUs.
 
 ```mermaid
 flowchart LR
@@ -163,8 +166,11 @@ compares `3.0 s` `--isolate-server` steady-state runs (Linux updated-patch
 
 - **Monotonic `1 -> 8`-vCPU analytical scaling (`77%–94%` of Native on HVF):**
   Zero-lock empty-queue `uk_signal_deliver()`, per-table `sigaction` spinlocks,
-  per-process `mmap_owner` VMA lists, and batched `munmap` TLB shootdowns
-  eliminate the `8`-vCPU `Gather` bottleneck across all three hypervisors:
+  augmented `rb_max_gap` VMA RB-trees + per-owner VMA lists (`vmem.c`),
+  owner-`cpumask`-scoped + ranged `munmap` TLB shootdowns with lazy L1
+  page-table retention (`paging.c`), and post-`vfork` `execve` AP migration
+  (`execve.c`, `sched.c`) eliminate the `8`-vCPU `Gather` bottleneck across all
+  three hypervisors:
   Apple Silicon HVF reaches **`88.1%–94.4%`** of native analytical throughput at
   `2–4` vCPUs and **`77.3%–79.4%`** at `8` vCPUs (`55.83 ms` `parallel-agg`,
   **`5.52x`** vs `1`v; `61.59 ms` `parallel-hash-join`, **`5.79x`** vs `1`v),
