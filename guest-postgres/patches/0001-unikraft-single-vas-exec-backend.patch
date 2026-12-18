@@ -13,22 +13,6 @@ index d0ad0bd..dfbd43b 100644
  			}
  			else if (status == BGWH_STOPPED)
  			{
-@@ -759,9 +763,15 @@ WaitForParallelWorkersToAttach(ParallelContext *pcxt)
- 				 * might also get set for some other reason, but if so we'll
- 				 * just end up waiting for the same worker again.
- 				 */
-+#ifdef PG_UNIKRAFT_SINGLE_VAS
-+				rc = WaitLatch(MyLatch,
-+							   WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
-+							   5, WAIT_EVENT_BGWORKER_STARTUP);
-+#else
- 				rc = WaitLatch(MyLatch,
- 							   WL_LATCH_SET | WL_EXIT_ON_PM_DEATH,
- 							   -1, WAIT_EVENT_BGWORKER_STARTUP);
-+#endif
- 
- 				if (rc & WL_LATCH_SET)
- 					ResetLatch(MyLatch);
 diff --git a/src/backend/executor/execParallel.c b/src/backend/executor/execParallel.c
 index 8c53d18..f67e59d 100644
 --- a/src/backend/executor/execParallel.c
@@ -627,48 +611,6 @@ index 8dd669e..ebd95f8 100644
  		return errcode_for_file_access();
  }
 +#endif							/* !PG_UNIKRAFT_SINGLE_VAS */
-diff --git a/src/backend/storage/ipc/latch.c b/src/backend/storage/ipc/latch.c
-index 2b4ded3..bb83bba 100644
---- a/src/backend/storage/ipc/latch.c
-+++ b/src/backend/storage/ipc/latch.c
-@@ -1573,9 +1573,37 @@ WaitEventSetWaitBlock(WaitEventSet *set, int cur_timeout,
- 	WaitEvent  *cur_event;
- 	struct epoll_event *cur_epoll_event;
- 
-+#ifdef PG_UNIKRAFT_SINGLE_VAS
-+	/*
-+	 * In Unikraft's cooperative single-VAS kernel, signals sent from an AP
-+	 * while the recipient on CPU 0 is in userspace (sys_nr == 0) are queued
-+	 * and delivered on syscall exit rather than epoll_wait() entry.  Flush any
-+	 * queued signal via sigpending() first, and bound each epoll_wait() slice
-+	 * to 10 ms so a signal arriving right before sys_nr is armed is delivered
-+	 * promptly without changing WaitEventSetWait()'s caller-visible timeout.
-+	 */
-+	if (cur_timeout != 0)
-+	{
-+		sigset_t	unikraft_pend;
-+
-+		(void) sigpending(&unikraft_pend);
-+		if (set->latch && set->latch->is_set)
-+			return 0;
-+	}
-+	{
-+		int			epoll_timeout = (cur_timeout < 0 || cur_timeout > 10)
-+			? 10 : cur_timeout;
-+
-+		rc = epoll_wait(set->epoll_fd, set->epoll_ret_events,
-+						Min(nevents, set->nevents_space), epoll_timeout);
-+		if (rc == 0 && (cur_timeout < 0 || cur_timeout > 10))
-+			return 0;
-+	}
-+#else
- 	/* Sleep */
- 	rc = epoll_wait(set->epoll_fd, set->epoll_ret_events,
- 					Min(nevents, set->nevents_space), cur_timeout);
-+#endif
- 
- 	/* Check return code */
- 	if (rc < 0)
 diff --git a/src/backend/tcop/postgres.c b/src/backend/tcop/postgres.c
 index 9cd1d0a..55aa274 100644
 --- a/src/backend/tcop/postgres.c
