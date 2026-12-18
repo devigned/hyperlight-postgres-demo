@@ -61,6 +61,22 @@ impl ProcessCpuSample {
         Self::capture_self_and_waited(false)
     }
 
+    /// Capture only the live process tree rooted at `root_pid` (excluding the
+    /// benchmark harness's own `RUSAGE_SELF`), for isolated server CPU accounting.
+    pub fn capture_pid_tree_only(root_pid: u32) -> Self {
+        capture_live_process_tree(root_pid)
+    }
+
+    /// Sum CPU times and take max RSS across two independent process trees
+    /// (for example an isolated server child process and the benchmark client).
+    pub fn combine(self, other: Self) -> Self {
+        Self {
+            user_cpu_ms: self.user_cpu_ms + other.user_cpu_ms,
+            sys_cpu_ms: self.sys_cpu_ms + other.sys_cpu_ms,
+            max_rss_kb: self.max_rss_kb.max(other.max_rss_kb),
+        }
+    }
+
     /// Capture current process + waited-for children + optional live `postmaster`
     /// process tree CPU time and RSS (used by native host PostgreSQL benchmarks).
     pub fn capture_tree(live_root_pid: Option<u32>) -> Self {

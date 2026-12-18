@@ -12,7 +12,8 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use hyperlight_postgres_demo::bench::{
-    BenchBackend, BenchConfig, parse_cpu_list, run_benchmark_suite,
+    BenchBackend, BenchConfig, WorkerReadyMsg, WorkerTelemetryMsg, parse_cpu_list,
+    run_benchmark_suite,
 };
 use hyperlight_postgres_demo::sandbox::{
     DEFAULT_HOST_PORT, DEFAULT_POSTGRES_MEMORY_MB, PostgresSandboxConfig, PostgresServer,
@@ -130,6 +131,14 @@ enum Commands {
         #[arg(long, default_value_t = 4)]
         txns_per_client: usize,
 
+        /// Optional steady-state TPC-B duration in seconds (for example `3.0`).
+        #[arg(long, default_value_t = 0.0)]
+        tpcb_steady_secs: f64,
+
+        /// Run the Hyperlight VM server in a separate OS child process so server and client CPU are accounted separately.
+        #[arg(long)]
+        isolate_server: bool,
+
         /// Path to PostgreSQL 17 CPIO initrd.
         #[arg(long, default_value_os_t = default_initrd_path())]
         initrd: PathBuf,
@@ -152,6 +161,20 @@ enum Commands {
 
         /// Optional external SMP kernel ELF override.
         #[arg(long, env = "HLUK_SMP_SYSCALL_KERNEL")]
+        smp_kernel: Option<PathBuf>,
+    },
+
+    #[command(hide = true)]
+    ServeWorker {
+        #[arg(long)]
+        cpus: u32,
+        #[arg(long)]
+        memory_mb: usize,
+        #[arg(long)]
+        parallel_workers_per_gather: Option<u32>,
+        #[arg(long)]
+        initrd: PathBuf,
+        #[arg(long)]
         smp_kernel: Option<PathBuf>,
     },
 }
@@ -291,6 +314,8 @@ async fn main() -> Result<()> {
             rows,
             clients,
             txns_per_client,
+            tpcb_steady_secs,
+            isolate_server,
             initrd,
             native_postgres,
             native_pgdata_template,
@@ -314,6 +339,8 @@ async fn main() -> Result<()> {
                 analytical_rows: rows,
                 concurrent_clients: clients,
                 txns_per_client,
+                tpcb_steady_secs,
+                isolate_server,
                 smp_kernel,
                 up_kernel: None,
                 native_postgres,
@@ -342,6 +369,68 @@ async fn main() -> Result<()> {
                 }
                 std::fs::write(&md_path, &md)
                     .with_context(|| format!("write {}", md_path.display()))?;
+            }
+        }
+
+        Commands::ServeWorker {
+            cpus,
+            memory_mb,
+            parallel_workers_per_gather,
+            initrd,
+            smp_kernel,
+        } => {
+            let cfg = PostgresSandboxConfig {
+                initrd_path: initrd,
+                vcpus: cpus,
+                memory_mb,
+                host_port: 0,
+                host_pgdata: None,
+                durable_sync: false,
+                stream_logs: false,
+                parallel_workers_per_gather,
+                smp_kernel,
+                ..Default::default()
+            };
+            let server = PostgresServer::start(cfg).await?;
+            let ready = WorkerReadyMsg {
+                listen_addr: server.listen_addr(),
+                cold_boot_to_ready_ms: server.cold_boot_to_ready_ms(),
+                pid: std::process::id(),
+            };
+            println!("{}", serde_json::to_string(&ready)?);
+            std::io::stdout().flush()?;
+
+            let mut server = Some(server);
+            let stdin = std::io::stdin();
+            let mut line = String::new();
+            while stdin.read_line(&mut line)? > 0 {
+                match line.trim() {
+                    "SYNC" => {
+                        if let Some(ref srv) = server {
+                            let (steps, smp_exits) = srv.sync_telemetry().await;
+                            let msg = WorkerTelemetryMsg { steps, smp_exits };
+                            println!("{}", serde_json::to_string(&msg)?);
+                            std::io::stdout().flush()?;
+                        }
+                    }
+                    "SHUTDOWN" => {
+                        if let Some(srv) = server.take() {
+                            let rep = srv.shutdown().await?;
+                            let msg = WorkerTelemetryMsg {
+                                steps: rep.step_turns,
+                                smp_exits: rep.smp_exits,
+                            };
+                            println!("{}", serde_json::to_string(&msg)?);
+                            std::io::stdout().flush()?;
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+                line.clear();
+            }
+            if let Some(srv) = server.take() {
+                let _ = srv.shutdown().await;
             }
         }
     }

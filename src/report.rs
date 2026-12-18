@@ -38,6 +38,10 @@ pub struct ParallelQueryCell {
     pub result_digest: String,
     pub step_turns: u64,
     pub process_cpu: ProcessCpuMetrics,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_cpu: Option<ProcessCpuMetrics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_cpu: Option<ProcessCpuMetrics>,
     pub smp_exits: Option<SmpExitTelemetry>,
 }
 
@@ -54,6 +58,10 @@ pub struct ConcurrentTpsCell {
     pub tx_latency: LatencyStats,
     pub step_turns: u64,
     pub process_cpu: ProcessCpuMetrics,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_cpu: Option<ProcessCpuMetrics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_cpu: Option<ProcessCpuMetrics>,
     pub smp_exits: Option<SmpExitTelemetry>,
 }
 
@@ -175,31 +183,36 @@ impl PostgresBenchReport {
         .unwrap();
         writeln!(out, "- **Guest Memory:** `{}` MiB\n", self.memory_mb).unwrap();
 
-        if !self.cold_boot.is_empty() {
-            writeln!(out, "## 1. Cold-Boot-to-SQL-Ready Latency (`SELECT 1`)\n").unwrap();
-            writeln!(
-                out,
-                "| vCPUs | Iters | min (ms) | p50 (ms) | p95 (ms) | mean (ms) | Host Steps | Total CPU (ms) | Max RSS (KiB) |"
-            )
-            .unwrap();
-            writeln!(out, "|---:|---:|---:|---:|---:|---:|---:|---:|---:|").unwrap();
-            for c in &self.cold_boot {
+        let has_hl_rows = !self.cold_boot.is_empty()
+            || !self.parallel_queries.is_empty()
+            || !self.concurrent_tps.is_empty();
+        if has_hl_rows {
+            if !self.cold_boot.is_empty() {
+                writeln!(out, "## 1. Cold-Boot-to-SQL-Ready Latency (`SELECT 1`)\n").unwrap();
                 writeln!(
                     out,
-                    "| {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.1} | {:.2} | {} |",
-                    c.vcpus,
-                    c.iterations,
-                    c.latency.min_ms,
-                    c.latency.p50_ms,
-                    c.latency.p95_ms,
-                    c.latency.mean_ms,
-                    c.step_turns_mean,
-                    c.process_cpu.total_cpu_ms,
-                    c.process_cpu.max_rss_kb,
+                    "| vCPUs | Iters | min (ms) | p50 (ms) | p95 (ms) | mean (ms) | Host Steps | Total CPU (ms) | Max RSS (KiB) |"
                 )
                 .unwrap();
+                writeln!(out, "|---:|---:|---:|---:|---:|---:|---:|---:|---:|").unwrap();
+                for c in &self.cold_boot {
+                    writeln!(
+                        out,
+                        "| {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.1} | {:.2} | {} |",
+                        c.vcpus,
+                        c.iterations,
+                        c.latency.min_ms,
+                        c.latency.p50_ms,
+                        c.latency.p95_ms,
+                        c.latency.mean_ms,
+                        c.step_turns_mean,
+                        c.process_cpu.total_cpu_ms,
+                        c.process_cpu.max_rss_kb,
+                    )
+                    .unwrap();
+                }
+                writeln!(out).unwrap();
             }
-            writeln!(out).unwrap();
 
             writeln!(
                 out,
@@ -392,7 +405,7 @@ fn render_native_and_comparison(
         .unwrap();
     }
 
-    if hl.cold_boot.is_empty() {
+    if hl.cold_boot.is_empty() && hl.parallel_queries.is_empty() && hl.concurrent_tps.is_empty() {
         return;
     }
 

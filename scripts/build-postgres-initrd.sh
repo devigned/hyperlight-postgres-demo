@@ -77,6 +77,8 @@ docker run --rm \
     -v "${BUILD_DIR}:/out" \
     -e "PG_VERSION=${PG_VERSION}" \
     -e "ARCH_TAG=${ARCH_TAG}" \
+    -e "HOST_UID=$(id -u)" \
+    -e "HOST_GID=$(id -g)" \
     alpine:3.21 /bin/sh -eu -c '
         apk add --no-cache build-base bison flex perl linux-headers cpio su-exec binutils >/dev/null
 
@@ -238,6 +240,7 @@ EOF
             find . -mindepth 1 | sed '\''s|^\./||'\'' | LC_ALL=C sort | cpio -o -H newc --quiet > "/out/postgres17-${ARCH_TAG}.cpio.tmp"
         )
         mv "/out/postgres17-${ARCH_TAG}.cpio.tmp" "/out/postgres17-${ARCH_TAG}.cpio"
+        chown -R "${HOST_UID}:${HOST_GID}" /out/pgdata-template "/out/postgres17-${ARCH_TAG}.cpio"
     '
 
 chmod 0700 "${OUT_PGDATA_TEMPLATE}"

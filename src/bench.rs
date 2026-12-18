@@ -5,12 +5,17 @@
 //! 2. Parallel analytical SQL (`Parallel Seq Scan` + `Parallel Aggregate` & `Parallel Hash Join`),
 //! 3. Concurrent multi-client `pgbench`-style TCP throughput (`pgbench-select` & `pgbench-tpcb`).
 
+use std::io::{BufRead, BufReader, Write as _};
+use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio_postgres::NoTls;
 
 use crate::native::{
     NativePostgresConfig, NativePostgresServer, discover_native_postgres,
@@ -24,7 +29,9 @@ use crate::sandbox::{
     DEFAULT_POSTGRES_MEMORY_MB, PostgresSandboxConfig, PostgresServer, PresealedInitrd,
     default_initrd_path, preseal_initrd,
 };
-use crate::telemetry::{LatencyStats, ProcessCpuSample, SmpExitTelemetry, detect_host_identity};
+use crate::telemetry::{
+    LatencyStats, ProcessCpuMetrics, ProcessCpuSample, SmpExitTelemetry, detect_host_identity,
+};
 
 /// Which database execution backend(s) `bench` runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +72,8 @@ pub struct BenchConfig {
     pub analytical_rows: u64,
     pub concurrent_clients: usize,
     pub txns_per_client: usize,
+    pub tpcb_steady_secs: f64,
+    pub isolate_server: bool,
     pub smp_kernel: Option<PathBuf>,
     pub up_kernel: Option<PathBuf>,
     pub native_postgres: Option<PathBuf>,
@@ -83,11 +92,136 @@ impl Default for BenchConfig {
             analytical_rows: 600_000,
             concurrent_clients: 4,
             txns_per_client: 4,
+            tpcb_steady_secs: 0.0,
+            isolate_server: false,
             smp_kernel: std::env::var_os("HLUK_SMP_SYSCALL_KERNEL").map(PathBuf::from),
             up_kernel: None,
             native_postgres: std::env::var_os("HLPG_NATIVE_POSTGRES").map(PathBuf::from),
             native_pgdata_template: std::env::var_os("HLPG_NATIVE_PGDATA_TEMPLATE")
                 .map(PathBuf::from),
+        }
+    }
+}
+
+/// Wire message printed by `serve-worker` once `PostgresServer` is SQL-ready.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WorkerReadyMsg {
+    pub listen_addr: SocketAddr,
+    pub cold_boot_to_ready_ms: f64,
+    pub pid: u32,
+}
+
+/// Wire message printed by `serve-worker` on `SYNC` / `SHUTDOWN`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WorkerTelemetryMsg {
+    pub steps: u64,
+    pub smp_exits: Option<SmpExitTelemetry>,
+}
+
+struct IsolatedHyperlightServer {
+    listen_addr: SocketAddr,
+    pid: u32,
+    io: Mutex<Option<(ChildStdin, BufReader<ChildStdout>)>>,
+    child: Option<Child>,
+}
+
+impl IsolatedHyperlightServer {
+    fn spawn(cfg: &PostgresSandboxConfig) -> Result<Self> {
+        let exe = std::env::current_exe().context("resolve current executable for serve-worker")?;
+        let mut cmd = Command::new(exe);
+        cmd.arg("serve-worker")
+            .arg("--cpus")
+            .arg(cfg.vcpus.to_string())
+            .arg("--memory-mb")
+            .arg(cfg.memory_mb.to_string())
+            .arg("--initrd")
+            .arg(&cfg.initrd_path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        if let Some(pw) = cfg.parallel_workers_per_gather {
+            cmd.arg("--parallel-workers-per-gather").arg(pw.to_string());
+        }
+        if let Some(ref k) = cfg.smp_kernel {
+            cmd.arg("--smp-kernel").arg(k);
+        }
+
+        let mut child = cmd.spawn().context("spawn isolated serve-worker process")?;
+        let pid = child.id();
+        let stdin = child.stdin.take().context("take serve-worker stdin")?;
+        let stdout = child.stdout.take().context("take serve-worker stdout")?;
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let n = reader
+            .read_line(&mut line)
+            .context("read serve-worker readiness banner")?;
+        if n == 0 {
+            let status = child.wait().ok();
+            bail!("isolated serve-worker exited before readiness (status={status:?})");
+        }
+        let ready: WorkerReadyMsg =
+            serde_json::from_str(line.trim()).context("parse serve-worker readiness JSON")?;
+        Ok(Self {
+            listen_addr: ready.listen_addr,
+            pid,
+            io: Mutex::new(Some((stdin, reader))),
+            child: Some(child),
+        })
+    }
+
+    async fn connect(&self) -> Result<tokio_postgres::Client> {
+        let conn_str = format!(
+            "host={} port={} user=postgres dbname=postgres connect_timeout=10",
+            self.listen_addr.ip(),
+            self.listen_addr.port()
+        );
+        let (client, connection) = tokio_postgres::connect(&conn_str, NoTls)
+            .await
+            .with_context(|| format!("connect to isolated PostgreSQL at {}", self.listen_addr))?;
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        Ok(client)
+    }
+
+    fn request_cmd(&self, cmd_line: &str) -> Result<WorkerTelemetryMsg> {
+        let mut guard = self.io.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((stdin, reader)) = guard.as_mut() else {
+            bail!("isolated serve-worker pipe already closed");
+        };
+        writeln!(stdin, "{cmd_line}")?;
+        stdin.flush()?;
+        let mut resp = String::new();
+        let n = reader.read_line(&mut resp)?;
+        if n == 0 {
+            bail!("isolated serve-worker closed stdout unexpectedly on {cmd_line}");
+        }
+        serde_json::from_str(resp.trim()).context("parse serve-worker telemetry JSON")
+    }
+
+    fn sync_telemetry_blocking(&self) -> (u64, Option<SmpExitTelemetry>) {
+        match self.request_cmd("SYNC") {
+            Ok(msg) => (msg.steps, msg.smp_exits),
+            Err(_) => (0, None),
+        }
+    }
+
+    fn shutdown_blocking(&mut self) -> Result<()> {
+        let _ = self.request_cmd("SHUTDOWN");
+        *self.io.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Some(mut ch) = self.child.take() {
+            let _ = ch.wait();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for IsolatedHyperlightServer {
+    fn drop(&mut self) {
+        *self.io.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Some(mut ch) = self.child.take() {
+            let _ = ch.kill();
+            let _ = ch.wait();
         }
     }
 }
@@ -118,13 +252,47 @@ pub fn parse_cpu_list(raw: &str) -> Result<Vec<u32>> {
 
 enum TargetServer {
     Hyperlight(PostgresServer),
+    HyperlightIsolated(IsolatedHyperlightServer),
     Native(NativePostgresServer),
+}
+
+#[derive(Clone, Copy, Default)]
+struct CpuSnapshot {
+    combined: ProcessCpuSample,
+    split: Option<(ProcessCpuSample, ProcessCpuSample)>,
+}
+
+impl CpuSnapshot {
+    fn delta_since(
+        self,
+        earlier: Self,
+        wall_ms: f64,
+        vcpus: u32,
+    ) -> (
+        ProcessCpuMetrics,
+        Option<ProcessCpuMetrics>,
+        Option<ProcessCpuMetrics>,
+    ) {
+        let proc_m = self.combined.delta_since(earlier.combined, wall_ms, vcpus);
+        if let (Some((srv_after, cli_after)), Some((srv_before, cli_before))) =
+            (self.split, earlier.split)
+        {
+            (
+                proc_m,
+                Some(srv_after.delta_since(srv_before, wall_ms, vcpus)),
+                Some(cli_after.delta_since(cli_before, wall_ms, vcpus)),
+            )
+        } else {
+            (proc_m, None, None)
+        }
+    }
 }
 
 impl TargetServer {
     async fn connect(&self) -> Result<tokio_postgres::Client> {
         match self {
             Self::Hyperlight(s) => s.connect().await,
+            Self::HyperlightIsolated(s) => s.connect().await,
             Self::Native(s) => s.connect().await,
         }
     }
@@ -132,14 +300,34 @@ impl TargetServer {
     async fn sync_telemetry(&self) -> (u64, Option<SmpExitTelemetry>) {
         match self {
             Self::Hyperlight(s) => s.sync_telemetry().await,
+            Self::HyperlightIsolated(s) => s.sync_telemetry_blocking(),
             Self::Native(_) => (0, None),
         }
     }
 
-    fn capture_cpu(&self) -> ProcessCpuSample {
+    fn capture_cpu(&self) -> CpuSnapshot {
         match self {
-            Self::Hyperlight(_) => ProcessCpuSample::capture(),
-            Self::Native(s) => ProcessCpuSample::capture_tree(s.postmaster_pid()),
+            Self::Hyperlight(_) => CpuSnapshot {
+                combined: ProcessCpuSample::capture(),
+                split: None,
+            },
+            Self::HyperlightIsolated(s) => {
+                let srv = ProcessCpuSample::capture_pid_tree_only(s.pid);
+                let cli = ProcessCpuSample::capture();
+                CpuSnapshot {
+                    combined: srv.combine(cli),
+                    split: Some((srv, cli)),
+                }
+            }
+            Self::Native(s) => {
+                let combined = ProcessCpuSample::capture_tree(s.postmaster_pid());
+                let split = s.postmaster_pid().map(|pid| {
+                    let srv = ProcessCpuSample::capture_pid_tree_only(pid);
+                    let cli = ProcessCpuSample::capture();
+                    (srv, cli)
+                });
+                CpuSnapshot { combined, split }
+            }
         }
     }
 
@@ -149,6 +337,7 @@ impl TargetServer {
                 let _ = s.shutdown().await?;
                 Ok(())
             }
+            Self::HyperlightIsolated(mut s) => s.shutdown_blocking(),
             Self::Native(s) => s.shutdown().await,
         }
     }
@@ -180,9 +369,11 @@ pub async fn run_benchmark_suite(cfg: &BenchConfig) -> Result<PostgresBenchRepor
         initrd_sha256 = sha;
         let sealed = preseal_initrd(&cfg.initrd_path)?;
 
-        for &vcpus in &cfg.cpus {
-            let cell = bench_cold_boot(cfg, &sealed, vcpus, &mut pg_version).await?;
-            cold_boot.push(cell);
+        if cfg.boot_iterations > 0 {
+            for &vcpus in &cfg.cpus {
+                let cell = bench_cold_boot(cfg, &sealed, vcpus, &mut pg_version).await?;
+                cold_boot.push(cell);
+            }
         }
 
         for &vcpus in &cfg.cpus {
@@ -199,11 +390,30 @@ pub async fn run_benchmark_suite(cfg: &BenchConfig) -> Result<PostgresBenchRepor
                 smp_kernel: cfg.smp_kernel.clone(),
                 up_kernel: cfg.up_kernel.clone(),
             };
-            let server = TargetServer::Hyperlight(
-                PostgresServer::start(sb_cfg)
-                    .await
-                    .with_context(|| format!("start PostgreSQL sandbox at {vcpus} vCPU(s)"))?,
-            );
+            let server = if cfg.isolate_server {
+                TargetServer::HyperlightIsolated(
+                    IsolatedHyperlightServer::spawn(&sb_cfg).with_context(|| {
+                        format!("spawn isolated PostgreSQL sandbox at {vcpus} vCPU(s)")
+                    })?,
+                )
+            } else {
+                TargetServer::Hyperlight(
+                    PostgresServer::start(sb_cfg)
+                        .await
+                        .with_context(|| format!("start PostgreSQL sandbox at {vcpus} vCPU(s)"))?,
+                )
+            };
+            if cfg.boot_iterations == 0 && pg_version == "PostgreSQL 17" {
+                let c = server.connect().await?;
+                let ver: String = c.query_one("SELECT version();", &[]).await?.get(0);
+                pg_version = ver
+                    .split(',')
+                    .next()
+                    .unwrap_or(ver.as_str())
+                    .trim()
+                    .to_owned();
+                drop(c);
+            }
             run_workload_cells(
                 server,
                 vcpus,
@@ -276,11 +486,13 @@ async fn run_native_suite(
     let mut parallel_queries = Vec::new();
     let mut concurrent_tps = Vec::new();
 
-    for &vcpus in &cfg.cpus {
-        let cell =
-            bench_cold_boot_native(cfg, &pg_bin, &template_dir, vcpus, &mut native_pg_version)
-                .await?;
-        cold_boot.push(cell);
+    if cfg.boot_iterations > 0 {
+        for &vcpus in &cfg.cpus {
+            let cell =
+                bench_cold_boot_native(cfg, &pg_bin, &template_dir, vcpus, &mut native_pg_version)
+                    .await?;
+            cold_boot.push(cell);
+        }
     }
 
     for &vcpus in &cfg.cpus {
@@ -297,6 +509,17 @@ async fn run_native_suite(
                 .await
                 .with_context(|| format!("start native PostgreSQL at degree N={vcpus}"))?,
         );
+        if cfg.boot_iterations == 0 && native_pg_version == "PostgreSQL 17 (native)" {
+            let c = server.connect().await?;
+            let ver: String = c.query_one("SELECT version();", &[]).await?.get(0);
+            native_pg_version = ver
+                .split(',')
+                .next()
+                .unwrap_or(ver.as_str())
+                .trim()
+                .to_owned();
+            drop(c);
+        }
         run_workload_cells(
             server,
             vcpus,
@@ -372,6 +595,18 @@ async fn run_workload_cells(
     )
     .await?;
     concurrent_tps.push(rw_cell);
+
+    if cfg.tpcb_steady_secs > 0.0 {
+        let steady_cell = run_concurrent_tpcb_steady_cell(
+            &server,
+            &admin,
+            vcpus,
+            cfg.concurrent_clients,
+            cfg.tpcb_steady_secs,
+        )
+        .await?;
+        concurrent_tps.push(steady_cell);
+    }
 
     drop(admin);
     server.shutdown().await?;
@@ -674,6 +909,8 @@ async fn run_parallel_query_cell(
 
     let latency = LatencyStats::from_nanos(&samples_ns);
     let total_rows = (rows_scanned as f64) * (iters as f64);
+    let (process_cpu, server_cpu, client_cpu) =
+        cpu_after.delta_since(cpu_before, batch_wall_ms, vcpus);
 
     Ok(ParallelQueryCell {
         query_name: query_name.to_owned(),
@@ -687,7 +924,9 @@ async fn run_parallel_query_cell(
         speedup_vs_1vcpu: 1.0,
         result_digest: digest_hex,
         step_turns: steps_after.saturating_sub(steps_before),
-        process_cpu: cpu_after.delta_since(cpu_before, batch_wall_ms, vcpus),
+        process_cpu,
+        server_cpu,
+        client_cpu,
         smp_exits: smp_after.zip(smp_before).map(|(a, b)| a.delta_since(b)),
     })
 }
@@ -879,6 +1118,7 @@ async fn run_concurrent_select_cell(
     drop(live_clients);
 
     let total_txns = (n_clients * txns) as u64;
+    let (process_cpu, server_cpu, client_cpu) = cpu_after.delta_since(cpu_before, wall_ms, vcpus);
     Ok(ConcurrentTpsCell {
         workload: "pgbench-select".to_owned(),
         vcpus,
@@ -889,7 +1129,9 @@ async fn run_concurrent_select_cell(
         speedup_vs_1vcpu: 1.0,
         tx_latency: LatencyStats::from_nanos(&all_lat_ns),
         step_turns: steps_after.saturating_sub(steps_before),
-        process_cpu: cpu_after.delta_since(cpu_before, wall_ms, vcpus),
+        process_cpu,
+        server_cpu,
+        client_cpu,
         smp_exits: smp_after.zip(smp_before).map(|(a, b)| a.delta_since(b)),
     })
 }
@@ -1021,6 +1263,7 @@ async fn run_concurrent_tpcb_cell(
     }
 
     let total_txns = (n_clients * rw_txns) as u64;
+    let (process_cpu, server_cpu, client_cpu) = cpu_after.delta_since(cpu_before, wall_ms, vcpus);
     Ok(ConcurrentTpsCell {
         workload: "pgbench-tpcb".to_owned(),
         vcpus,
@@ -1031,7 +1274,152 @@ async fn run_concurrent_tpcb_cell(
         speedup_vs_1vcpu: 1.0,
         tx_latency: LatencyStats::from_nanos(&all_lat_ns),
         step_turns: steps_after.saturating_sub(steps_before),
-        process_cpu: cpu_after.delta_since(cpu_before, wall_ms, vcpus),
+        process_cpu,
+        server_cpu,
+        client_cpu,
+        smp_exits: smp_after.zip(smp_before).map(|(a, b)| a.delta_since(b)),
+    })
+}
+
+async fn run_concurrent_tpcb_steady_cell(
+    server: &TargetServer,
+    admin: &tokio_postgres::Client,
+    vcpus: u32,
+    clients: usize,
+    steady_secs: f64,
+) -> Result<ConcurrentTpsCell> {
+    let n_clients = (clients * 2).max(8);
+    let duration = Duration::from_secs_f64(steady_secs.max(0.25));
+
+    // Vacuum history from the short burst before timing the steady-state window.
+    admin.batch_execute("TRUNCATE pgbench_history;").await?;
+    admin
+        .batch_execute("VACUUM ANALYZE pgbench_accounts;")
+        .await?;
+
+    let before_sum: i64 = admin
+        .query_one("SELECT SUM(abalance)::bigint FROM pgbench_accounts;", &[])
+        .await?
+        .get(0);
+
+    let mut conns = Vec::with_capacity(n_clients);
+    for _ in 0..n_clients {
+        let c = server.connect().await?;
+        c.batch_execute("SET synchronous_commit = off; SET max_parallel_workers_per_gather = 0;")
+            .await?;
+        conns.push(c);
+    }
+
+    let mut prepared = Vec::with_capacity(n_clients);
+    for c in &conns {
+        let stmt = c
+            .prepare(
+                "WITH u_acct AS (
+                     UPDATE pgbench_accounts SET abalance = abalance + $1 WHERE aid = $2 RETURNING abalance
+                 ),
+                 u_tell AS (
+                     UPDATE pgbench_tellers SET tbalance = tbalance + $1 WHERE tid = $3
+                 ),
+                 u_br AS (
+                     UPDATE pgbench_branches SET bbalance = bbalance + $1 WHERE bid = $4
+                 ),
+                 i_hist AS (
+                     INSERT INTO pgbench_history (tid, bid, aid, delta) VALUES ($3, $4, $2, $1)
+                 )
+                 SELECT abalance FROM u_acct;",
+            )
+            .await?;
+        prepared.push(stmt);
+    }
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(n_clients + 1));
+    let (steps_before, smp_before) = server.sync_telemetry().await;
+    let cpu_before = server.capture_cpu();
+
+    let mut handles = Vec::with_capacity(n_clients);
+    for (cid, (client, stmt)) in conns.into_iter().zip(prepared).enumerate() {
+        let bar = Arc::clone(&barrier);
+        let acct_span = PGBENCH_ACCOUNTS / (n_clients as i32);
+        let acct_base = (cid as i32) * acct_span + 1;
+        let br_span = (PGBENCH_BRANCHES / (n_clients as i32)).max(1);
+        let br_base = ((cid as i32) * br_span) % PGBENCH_BRANCHES + 1;
+        let tell_span = (PGBENCH_TELLERS / (n_clients as i32)).max(1);
+        let tell_base = ((cid as i32) * tell_span) % PGBENCH_TELLERS + 1;
+
+        handles.push(tokio::spawn(async move {
+            let mut lat_ns = Vec::with_capacity(4_096);
+            let pipeline_depth = 8usize;
+            bar.wait().await;
+            let deadline = Instant::now() + duration;
+            let mut done = 0usize;
+            while Instant::now() < deadline {
+                // Even batch of 8 (+7/-7 pairs) preserves net-zero balance delta per batch.
+                let futs = (0..pipeline_depth).map(|k| {
+                    let step = done + k;
+                    let delta: i64 = if step.is_multiple_of(2) { 7 } else { -7 };
+                    let aid = acct_base + ((step as i32 * 13) % acct_span.max(1));
+                    let tid = tell_base + ((step as i32) % tell_span);
+                    let bid = br_base + ((step as i32) % br_span);
+                    let stmt_ref = &stmt;
+                    let client_ref = &client;
+                    async move {
+                        let t0 = Instant::now();
+                        let _ = client_ref
+                            .query_one(stmt_ref, &[&delta, &aid, &tid, &bid])
+                            .await?;
+                        Result::<u64>::Ok(t0.elapsed().as_nanos() as u64)
+                    }
+                });
+                let batch_lat = futures::future::try_join_all(futs).await?;
+                lat_ns.extend(batch_lat);
+                done += pipeline_depth;
+            }
+            Result::<(Vec<u64>, tokio_postgres::Client)>::Ok((lat_ns, client))
+        }));
+    }
+
+    barrier.wait().await;
+    let wall_t0 = Instant::now();
+
+    let mut all_lat_ns = Vec::new();
+    let mut live_clients = Vec::with_capacity(n_clients);
+    for h in handles {
+        let (samples, client) = h.await.context("join pgbench-tpcb-steady task")??;
+        all_lat_ns.extend(samples);
+        live_clients.push(client);
+    }
+
+    let wall_s = wall_t0.elapsed().as_secs_f64().max(1e-9);
+    let wall_ms = wall_s * 1_000.0;
+    let cpu_after = server.capture_cpu();
+    let (steps_after, smp_after) = server.sync_telemetry().await;
+    drop(live_clients);
+
+    let after_sum: i64 = admin
+        .query_one("SELECT SUM(abalance)::bigint FROM pgbench_accounts;", &[])
+        .await?
+        .get(0);
+    if after_sum != before_sum {
+        bail!(
+            "MVCC steady-state balance invariant violated at {vcpus} vCPUs: got {after_sum}, expected {before_sum}"
+        );
+    }
+
+    let total_txns = all_lat_ns.len() as u64;
+    let (process_cpu, server_cpu, client_cpu) = cpu_after.delta_since(cpu_before, wall_ms, vcpus);
+    Ok(ConcurrentTpsCell {
+        workload: "pgbench-tpcb-steady".to_owned(),
+        vcpus,
+        clients: n_clients,
+        total_transactions: total_txns,
+        wall_ms,
+        tps: (total_txns as f64) / wall_s,
+        speedup_vs_1vcpu: 1.0,
+        tx_latency: LatencyStats::from_nanos(&all_lat_ns),
+        step_turns: steps_after.saturating_sub(steps_before),
+        process_cpu,
+        server_cpu,
+        client_cpu,
         smp_exits: smp_after.zip(smp_before).map(|(a, b)| a.delta_since(b)),
     })
 }
