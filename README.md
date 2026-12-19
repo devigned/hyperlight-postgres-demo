@@ -9,27 +9,28 @@ KVM, and Linux MSHV.
 
 ## Architecture
 
-Unikraft on `plat/hyperlight` (`smp/perf-v6`) is a single-address-space
+Unikraft on `plat/hyperlight` (`smp/perf-v7`) is a single-address-space
 (`kernel_vas`) unikernel: `fork()` without `CLONE_VM` returns `-ENOTSUP`, while
 `vfork() + execve()` of `ET_DYN` PIE binaries (with `2 MiB` BBM-safe
 `mmap_roshare` ELF frame caching, `2 MiB`-aligned scratch zones + scoped
-anonymous `2 MiB` THP, per-owner `4..64 KiB` anonymous VMA/frame recycle caches,
-post-switch lazy `owner->cpumask` shrink, deferred zombie VMA reap, augmented
-`rb_max_gap` VMA RB-trees + per-owner VMA lists, owner-`cpumask`-scoped + ranged
-`munmap` TLB shootdowns with post-`vfork` `execve` AP migration, zero-lock
-empty-queue signal delivery, reader-shared `dentry`/`ramfs` locks, per-CPU
-`fallocbuddy` magazines, and `x86_64` KVM steal-time / `KVM_HC_SCHED_YIELD` +
-MSHV `HvCallNotifyLongSpinWait` PV hints), shared-address `SYS_futex`
+anonymous `2 MiB` THP, sole-owner `4..64 KiB` anonymous VMA/frame recycle caches
+with 0-IPI local-harvest reuse, deferred zombie VMA reap, broadcast shared-PT
+TLB shootdowns across online CPUs, augmented `rb_max_gap` VMA RB-trees +
+per-owner VMA lists, zero-lock empty-queue signal delivery, reader-shared
+`dentry`/`ramfs` locks, `PausedMachine` v3 snapshot/move/restore, and `x86_64`
+KVM steal-time / `KVM_HC_SCHED_YIELD` + MSHV TLFS-threshold
+`HvCallNotifyLongSpinWait` PV hints), shared-address `SYS_futex`
 (`sem_init(pshared=1)`), `epoll` + `signalfd`, `ramfs`/`hostfs`, and unpinned
 per-vCPU `libhostsock` TCP (`G2H[cpu]`) backed by `68 KiB` `HostSockRing`
-user-scratch stream rings run across `1..=8` vCPUs.
+user-scratch stream rings (`100 µs` host hot-poll + `15 µs` guest `epoll_wait`
+spin) run across `1..=8` vCPUs.
 
 ```mermaid
 flowchart LR
-    Client["psql / tokio-postgres\n127.0.0.1:15432"] <-->|"TCP v3 wire"| HostNet["Hyperlight Host\nHostSockRing (68 KiB/conn) + hostfs"]
+    Client["psql / tokio-postgres\n127.0.0.1:15432"] <-->|"TCP v3 wire"| HostNet["Hyperlight Host\nHostSockRing (68 KiB/conn, 100 us hot-poll) + hostfs"]
     subgraph VM["Hyperlight SMP Micro-VM (1..8 vCPUs, kernel_vas)"]
         PM["postmaster\nvfork + execve (2 MiB mmap_roshare)"]
-        BE["BackendMain\nvCPUs 0..7 (unpinned TCP + VMA cache)"]
+        BE["BackendMain\nvCPUs 0..7 (15 us epoll spin + VMA cache)"]
         PW["ParallelWorkerMain\nvCPUs 0..7"]
         SHM["2 MiB-Aligned Anon Shmem\n+ 64 MiB DSM Arena"]
     end
@@ -40,9 +41,8 @@ flowchart LR
     PW <--> SHM
 ```
 
-The minimal guest patch (`guest-postgres/patches/0001-unikraft-single-vas-exec-backend.patch`)
-adapts PostgreSQL 17.4 (`-DEXEC_BACKEND -DPG_UNIKRAFT_SINGLE_VAS`) to single-VAS
-SMP without kernel changes:
+The minimal guest adaptations (`guest-postgres/`) configure PostgreSQL 17.4
+(`-DEXEC_BACKEND -DPG_UNIKRAFT_SINGLE_VAS`) for single-VAS SMP:
 
 - **`vfork() + execv()` child launch (`launch_backend.c`):** `postmaster`
   serializes `BackendParameters` before `vfork()` and invokes `execv()` without
@@ -61,6 +61,12 @@ SMP without kernel changes:
   synchronization let Unikraft's cooperative scheduler (`ukschedcoop`) distribute
   both `BackendMain` sessions and `ParallelWorkerMain` workers across all vCPUs
   without guest `epoll_wait()` or `WaitLatch()` polling workarounds.
+- **Default `0BSD` `x86_64` SSE2+ERMS `libfastmem.so` (`guest-postgres/fastmem_x86_64.c`):**
+  replaces `musl`'s `49`-byte `rep movsq` `memcpy.s` on `x86_64` guests with
+  VEX-free (`-msse2 -mno-avx`) branchless unaligned SSE2 loads/stores (`<= 128 B`),
+  aligned XMM loops (`129..=2048 B`), and ERMS `rep movsb` (`> 2048 B`), closing
+  `100%` of the `1–2`-vCPU `musl`-vs-`glibc` analytical SQL gap (pass
+  `--no-fast-memcpy` to compare stock `musl` on the exact same CPIO).
 
 ## Prerequisites
 
@@ -79,7 +85,7 @@ SMP without kernel changes:
 
 ```sh
 # 1. Build patched PostgreSQL 17.4 musl PIE + CPIO initrd (.build/postgres17.cpio)
-#    (on x86_64, also builds 0BSD /usr/local/lib/libfastmem.so unless --no-fast-memcpy)
+#    (auto-selects podman over docker; builds 0BSD /usr/local/lib/libfastmem.so on x86_64 unless --no-fast-memcpy)
 ./scripts/build-postgres-initrd.sh
 
 # 2. Optional: build unmodified native PostgreSQL 17.4 (.build/native-pg17) for --compare-native
@@ -137,67 +143,69 @@ preload `/usr/local/lib/libfastmem.so` (`guest-postgres/fastmem_x86_64.c`,
 `0BSD` SSE2+ERMS `memcpy`/`memmove`) automatically when present in the initrd;
 pass `--no-fast-memcpy` to run stock `musl` on the same CPIO.
 
-## Summary of Apple Silicon HVF vs. Native Results (`Apple M1 Max`, `smp/perf-v6`)
+## Summary of Apple Silicon HVF vs. Native Results (`Apple M1 Max`, `smp/perf-v7`)
 
 Full tables, VM-exit counters, `1, 2, 4, 6, 7, 8`-vCPU steady-state scaling, and
-`smp/review-v2 -> smp/perf-v6` progression are in
+`smp/review-v2 -> smp/perf-v7` progression are in
 [`benchmarks/macos-hvf-postgres-smp-report.md`](benchmarks/macos-hvf-postgres-smp-report.md),
-and matched Linux x86-64 `/dev/kvm` and `/dev/mshv` benchmarks (plus the
-diagnostic `0BSD` SSE2/ERMS `memcpy` A/B) are in
+and matched Linux x86-64 `/dev/kvm` and `/dev/mshv` benchmarks (including `1:1`
+`--no-fast-memcpy` vs. default `0BSD` `libfastmem.so` attribution on the same
+CPIO) are in
 [`benchmarks/linux-kvm-mshv-postgres-smp-report.md`](benchmarks/linux-kvm-mshv-postgres-smp-report.md).
 
 | Workload | `N = 1` (HL / Native) | `N = 2` (HL / Native) | `N = 4` (HL / Native) | `N = 8` (HL / Native) |
 |---|---|---|---|---|
-| Cold-boot to `SELECT 1` p50 | `51.23 ms` / `47.42 ms` (`1.08x`) | `41.73 ms` / `43.74 ms` (`0.95x`) | `44.44 ms` / `47.70 ms` (`0.93x`) | `45.78 ms` / `44.07 ms` (`1.04x`) |
-| `parallel-agg` (`600k` rows) p50 | `311.16 ms` / `271.32 ms` (`87.2%`) | `158.70 ms` / `143.27 ms` (`90.0%`) | `85.24 ms` / `76.99 ms` (`92.8%`) | `57.37 ms` / `43.68 ms` (`75.9%`) |
-| `parallel-hash-join` (`600k` rows) p50 | `358.11 ms` / `307.41 ms` (`86.1%`) | `177.85 ms` / `164.02 ms` (`92.6%`) | `94.01 ms` / `85.34 ms` (`91.0%`) | `65.48 ms` / `50.20 ms` (`76.6%`) |
-| `pgbench-select` (`4` TCP clients) TPS | `11.6` / `52.3` | `22.0` / `58.1` | `43.5` / `84.7` | `74.3` / `94.2` |
-| `pgbench-tpcb` (`8` TCP clients, RW) TPS | `10,173.5` / `35,238.2` | `21,390.1` / `35,657.4` | `33,784.7` / `24,363.2` | `18,843.3` / `33,657.9` |
+| Cold-boot to `SELECT 1` p50 | `59.34 ms` / `52.36 ms` (`1.13x`) | `51.84 ms` / `40.35 ms` (`1.28x`) | `47.03 ms` / `64.17 ms` (`0.73x`) | `44.94 ms` / `46.75 ms` (`0.96x`) |
+| `parallel-agg` (`600k` rows) p50 | `312.01 ms` / `270.41 ms` (`86.6%`) | `160.55 ms` / `142.14 ms` (`88.6%`) | `85.73 ms` / `74.57 ms` (`87.3%`) | `60.22 ms` / `43.12 ms` (`73.4%`) |
+| `parallel-hash-join` (`600k` rows) p50 | `362.45 ms` / `308.52 ms` (`85.2%`) | `175.77 ms` / `162.01 ms` (`92.1%`) | `93.65 ms` / `84.57 ms` (`90.3%`) | `64.43 ms` / `46.79 ms` (`73.1%`) |
+| `pgbench-select` (`4` TCP clients) TPS | `11.5` / `52.1` | `22.3` / `58.4` | `43.4` / `88.1` | `70.0` / `87.8` |
+| `pgbench-tpcb` (`8` TCP clients, RW) TPS | `9,465.6` / `32,407.0` | `17,489.9` / `29,308.8` | `29,136.9` / `25,982.8` | `19,117.1` / `34,058.3` |
 
-### `smp/perf-v4 -> smp/perf-v5 -> smp/perf-v6` Cross-Platform Progression (`1:1` Unchanged CPIOs)
+### `smp/perf-v4 -> smp/perf-v5 -> smp/perf-v6 -> smp/perf-v7` Cross-Platform Progression
 
 Rows 1–5 compare canonical `--compare-native` runs; rows 6–7 compare `3.0 s`
-`--isolate-server` sustained `pgbench-tpcb-steady` runs (`4a616761…` on `arm64`
-HVF; `45aeebc1…` on `x86_64` KVM & MSHV across `v5` and `v6`):
+`--isolate-server` sustained `pgbench-tpcb-steady` runs (`4a616761…` unchanged
+across `v5..v7` on `arm64` HVF; `45aeebc1…` on `v5`/`v6` and `473463ed…` with
+default `0BSD` `libfastmem.so` on `v7` `x86_64` KVM & MSHV; see
+[`benchmarks/linux-kvm-mshv-postgres-smp-report.md` §4](benchmarks/linux-kvm-mshv-postgres-smp-report.md)
+for `1:1` `--no-fast-memcpy` controls):
 
-| Metric | macOS HVF (`v4 -> v5 -> v6`) | Linux KVM (`v4 -> v5 -> v6`) | Linux MSHV (`v4 -> v5 -> v6`) |
+| Metric | macOS HVF (`v4 -> v5 -> v6 -> v7`) | Linux KVM (`v4 -> v5 -> v6 -> v7`) | Linux MSHV (`v4 -> v5 -> v6 -> v7`) |
 |---|---|---|---|
-| `8`v Cold-boot to `SELECT 1` p50 | `63.84 -> 45.79 -> 45.78 ms` (`42.47 ms` iso) | `154.98 -> 100.34 -> 92.91 ms` (**`1.67x`**) | `152.25 -> 76.72 -> 77.54 ms` (**`1.96x`**) |
-| `8`v `parallel-agg` (`600k` rows) p50 | `179.89 -> 55.83 -> 57.37 ms` (`75.9%` Nat) | `257.70 -> 112.65 -> 108.47 ms` (`72.1%` Nat) | `266.21 -> 123.63 -> 165.18 ms` (`4`v: `127.83 ms`) |
-| `8`v `parallel-hash-join` (`600k`) p50 | `169.89 -> 61.59 -> 65.48 ms` (`76.6%` Nat) | `290.16 -> 131.56 -> 127.68 ms` (`65.5%` Nat) | `290.10 -> 145.14 -> 182.16 ms` (`4`v: `159.50 ms`) |
-| `8`v `pgbench-select` (`4` clients) TPS | `38.2 -> 73.2 -> 74.3 TPS` (`78.9%` Nat) | `22.1 -> 34.3 -> 36.2 TPS` (`61.9%` Nat) | `19.4 -> 33.0 -> 34.6 TPS` (`56.9%` Nat) |
-| `4`v `pgbench-tpcb` (`320` txns, RW) TPS | `4,303.2 -> 18,530.4 -> 33,784.7 TPS` (**`1.82x`**) | `3,067.5 -> 10,803.2 -> 16,169.6 TPS` (**`1.50x`**) | `2,448.5 -> 7,370.2 -> 9,209.3 TPS` (**`1.25x`**) |
-| `6`v `pgbench-tpcb-steady` (`3.0 s`, iso) | `3,993.4 -> 35,892.8 -> 52,271.8 TPS` (**`1.46x`**) | `3,188.6 -> 7,733.5 -> 33,834.3 TPS` (**`4.38x`**) | `3,627.0 -> 4,749.1 -> 17,437.8 TPS` (**`3.67x`**) |
-| `8`v `pgbench-tpcb-steady` (`3.0 s`, iso) | `1,233.9 -> 30,149.8 -> 49,843.3 TPS` (**`1.65x`**, `0.973 ms` p50) | `2,298.4 -> 7,089.0 -> 31,032.3 TPS` (**`4.38x`**, `1.572 ms` p50) | `TIMEOUT -> 3,388.8 -> 25,767.4 TPS` (**`7.60x`**, `1.688 ms` p50) |
+| `8`v Cold-boot to `SELECT 1` p50 | `63.84 -> 45.79 -> 45.78 -> 44.94 ms` (`0.96x` Nat) | `154.98 -> 96.10 -> 92.91 -> 95.54 ms` (`2`v: `81.39 ms`) | `152.25 -> 77.87 -> 77.54 -> 81.45 ms` (`2`v: `75.34 ms`) |
+| `4`v `parallel-agg` (`600k` rows) p50 | `104.68 -> 85.38 -> 85.24 -> 85.73 ms` (`87.3%` Nat) | `155.49 -> 131.76 -> 126.77 -> 98.21 ms` (**`95.2%` Nat**) | `159.69 -> 132.08 -> 127.83 -> 109.67 ms` (**`86.1%` Nat**) |
+| `4`v `parallel-hash-join` (`600k`) p50 | `112.74 -> 94.34 -> 94.01 -> 93.65 ms` (`90.3%` Nat) | `188.43 -> 162.12 -> 155.81 -> 108.82 ms` (**`97.2%` Nat**) | `191.27 -> 173.56 -> 159.50 -> 122.24 ms` (**`91.5%` Nat**) |
+| `8`v `parallel-hash-join` (`600k`) p50 | `169.89 -> 61.59 -> 65.48 -> 64.43 ms` (`73.1%` Nat) | `290.16 -> 134.76 -> 127.68 -> 126.23 ms` (`64.7%` Nat) | `290.10 -> 140.36 -> 182.16 -> 158.37 ms` (**`1.15x`** vs `v6`) |
+| `8`v `pgbench-select` (`4` clients) TPS | `38.2 -> 73.2 -> 74.3 -> 70.0 TPS` (`79.8%` Nat) | `22.1 -> 35.2 -> 36.2 -> 43.9 TPS` (**`74.7%` Nat**) | `19.4 -> 32.2 -> 34.6 -> 37.0 TPS` (**`62.7%` Nat**) |
+| `6`v `pgbench-tpcb-steady` (`3.0 s`, iso) | `3,993.4 -> 35,892.8 -> 52,271.8 -> 51,375.4 TPS` (`0.891 ms` p50) | `3,188.6 -> 7,928.5 -> 33,834.3 -> 42,763.4 TPS` (**`1.26x`**, `0.996 ms` p50) | `3,627.0 -> 3,866.3 -> 17,437.8 -> 33,281.7 TPS` (**`1.91x`**, `1.254 ms` p50) |
+| `8`v `pgbench-tpcb-steady` (`3.0 s`, iso) | `1,233.9 -> 30,149.8 -> 49,843.3 -> 51,279.9 TPS` (`0.896 ms` p50; `54,392.2` Gate `#2`) | `2,298.4 -> 7,029.7 -> 31,032.3 -> 30,733.0 TPS` (`31,724.9` Gate `#2`; `32,314.6` `nfm`) | `TIMEOUT -> 3,378.1 -> 25,767.4 -> 26,918.4 TPS` (`1.559 ms` p50; `27,963.2` Gate `#5`) |
 
-### Key Takeaways (`smp/perf-v6`)
+### Key Takeaways (`smp/perf-v7`)
 
-- **`50k+ TPS` HVF & `31k–34k TPS` KVM / `25.8k TPS` MSHV Sustained Multi-vCPU OLTP:**
-  `68 KiB` `HostSockRing` shared-memory TCP stream rings (`hostsock.c`,
-  `hostnet.rs`) plus the per-owner `4..64 KiB` anonymous VMA/frame recycle cache
-  (`posix-mmap/mmap.c`) and post-switch lazy `owner->cpumask` shrink
-  (`posix-process/memory.c`, `sched.c`) eliminate `-95.0%` to `-99.7%` of
-  per-transaction `SendIpi` TLB shootdowns on Linux and `-57.3%` to `-69.8%` of
-  per-transaction `VirtqNotify` exits across all three hypervisors — lifting `3.0 s`
-  `pgbench-tpcb-steady` to **`52,271.8 TPS`** at `6`v and **`49,843.3 TPS`**
-  (`49.1%` of Native, `0.973 ms` p50) at `8`v on Apple Silicon HVF,
-  **`33,834.3 TPS`** (`6`v) / **`31,032.3 TPS`** (`8`v, **`4.38x`** over `v5`)
-  on Linux KVM, and **`25,767.4 TPS`** (`8`v, **`7.60x`** over `v5`) on Linux
-  MSHV while reducing `8`v VM `server_cpu` by `~1.0–1.9` host cores.
-- **Near-Native Analytical SQL (`90%–99%` of Native Once `musl` `rep movsq` Is Isolated):**
-  Apple Silicon HVF reaches **`90.0%–92.8%`** of Native analytical throughput at
-  `2–4` vCPUs and **`75.9%–76.6%`** at `8` vCPUs (`57.37 ms` / `65.48 ms`). On
-  `x86_64` Linux KVM, a separate diagnostic `LD_PRELOAD` `0BSD` SSE2/ERMS
-  `memcpy`/`memmove` A/B (isolating `musl`'s `rep movsq` without altering the
-  default CPIO; see [`benchmarks/linux-kvm-mshv-postgres-smp-report.md` §5](benchmarks/linux-kvm-mshv-postgres-smp-report.md))
-  reaches **`98.2%–99.3%` of Native on `1–2` vCPUs**, **`95.6%–96.6%` on `4` vCPUs**,
-  **`82.6%–85.7%` on `8`v `Gather`**, and **`91.0%` on `8`v `pgbench-select`**.
-- **Sub-`45 ms` HVF & `72–93 ms` Linux SMP Cold Boot at `42%–52%` of Native RSS:**
-  `2–8`-vCPU Apple Silicon HVF cold boot to `SELECT 1;` runs in
-  **`41.73–45.78 ms`** (`0.93x–1.04x` Native at `175,776 KiB` Max RSS vs.
-  `417,424 KiB` Native), while `2–8`-vCPU Linux MSHV and KVM cold boot run in
-  **`72.98–77.54 ms`** and **`79.66–92.91 ms`** (`285,376–285,516 KiB` Max RSS
-  vs. `552,680–552,788 KiB` Native).
+- **Sub-Millisecond Sustained OLTP (`51.3k–54.4k TPS` HVF, `42.8k TPS` KVM, `33.3k TPS` MSHV):**
+  `100 µs` host `HostSockRing` hot-polling (`src/hostnet.rs`) plus `15 µs` guest
+  `epoll_wait` spin (`lib/posix-poll/epoll.c`, `lib/hostsock/hostsock.c`) cut
+  per-transaction `VirtqNotify` exits by **`-37.7%` to `-65.8%`** across `6–8`
+  vCPUs over `smp/perf-v6` — lifting `3.0 s` `pgbench-tpcb-steady` to
+  **`51,279.9–54,392.2 TPS` (`0.851–0.896 ms` p50)** at `8`v on Apple Silicon
+  HVF, **`42,763.4 TPS` (`0.996 ms` p50, `1.26x` over `v6`)** at `6`v on Linux
+  KVM, and **`33,281.7 TPS` (`1.91x` over `v6`)** at `6`v / **`26,918.4–27,963.2 TPS`**
+  at `8`v on Linux MSHV (`18/18` `8`-vCPU `3.0 s` runs passed across HVF, KVM,
+  and MSHV).
+- **`97.6%–101.8%` of Native `x86_64` Analytical SQL with Default `0BSD` `libfastmem.so`:**
+  Shipping `guest-postgres/fastmem_x86_64.c` (`0BSD` VEX-free SSE2+ERMS
+  `memcpy`/`memmove`, verified across `3,145,523` overlap/alignment/canary/trap
+  checks) by default on `x86_64` closes `100%` of the `1–2`-vCPU `musl`-vs-`glibc`
+  gap (**`327.50 ms` = `101.8%` Native** on `1`v KVM; **`377.40 ms` = `99.9%`
+  Native** on `1`v MSHV; **`86.1%–97.2%` Native** at `4`v, `91.0%–94.9%` isolated),
+  while `--no-fast-memcpy` preserves 1-command A/B comparisons on the identical
+  CPIO.
+- **Fast SMP Cold Boot (`43.59–59.34 ms` HVF, `73.83–97.14 ms` MSHV, `78.27–120.84 ms` KVM) at `42%–52%` of Canonical Native RSS:**
+  `8`-vCPU Apple Silicon HVF cold boot to `SELECT 1;` runs in **`44.94 ms`**
+  (`0.96x` Native at `174,544 KiB` Max RSS vs. `414,928 KiB` Native), while
+  `2–8`-vCPU Linux MSHV and KVM cold boot run in **`73.83–81.45 ms`** and
+  **`78.27–96.12 ms`** (`285,460–285,664 KiB` Max RSS vs. `552,340–553,192 KiB`
+  canonical Native).
 
 ## Testing and Linting
 
