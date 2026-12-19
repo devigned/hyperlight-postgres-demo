@@ -3,12 +3,13 @@
 //! Hyperlight + Unikraft SMP PostgreSQL 17 sandbox lifecycle, TCP listener
 //! redirection, guest log capture, and cancellation-safe driving loop.
 
-use std::io::Write;
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use hyperlight_unikraft::{AppSandbox, ListenPorts, Mount, NetworkPolicy, SandboxBuilder, Yield};
@@ -22,6 +23,10 @@ pub const DEFAULT_POSTGRES_MEMORY_MB: usize = 768;
 
 /// Default host TCP port for `serve`.
 pub const DEFAULT_HOST_PORT: u16 = 15432;
+
+/// Guest path of the clean-room `0BSD` `x86_64` SSE2+ERMS `memcpy`/`memmove`
+/// interposer inside `postgres17-x86_64.cpio`.
+pub const GUEST_FASTMEM_SO: &str = "/usr/local/lib/libfastmem.so";
 
 /// Internal guest port when host port redirection is active.
 const GUEST_INTERNAL_PORT: u16 = 5432;
@@ -111,6 +116,9 @@ pub struct PostgresSandboxConfig {
     pub stream_logs: bool,
     /// Override `max_parallel_workers_per_gather` (`None` => `vcpus.saturating_sub(1)`).
     pub parallel_workers_per_gather: Option<u32>,
+    /// Disable `LD_PRELOAD=/usr/local/lib/libfastmem.so` on `x86_64` guests so
+    /// PostgreSQL falls back to stock `musl` `memcpy`/`memmove`.
+    pub no_fast_memcpy: bool,
     /// Optional external SMP kernel ELF override.
     pub smp_kernel: Option<PathBuf>,
     /// Optional external 1-vCPU kernel ELF override.
@@ -129,6 +137,7 @@ impl Default for PostgresSandboxConfig {
             durable_sync: false,
             stream_logs: false,
             parallel_workers_per_gather: None,
+            no_fast_memcpy: false,
             smp_kernel: std::env::var_os("HLUK_SMP_SYSCALL_KERNEL").map(PathBuf::from),
             up_kernel: None,
         }
@@ -790,6 +799,13 @@ fn build_postgres_sandbox(
             *interrupt_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
         });
 
+    if cfg!(target_arch = "x86_64")
+        && !cfg.no_fast_memcpy
+        && initrd_contains_entry(&cfg.initrd_path, GUEST_FASTMEM_SO)?
+    {
+        builder = builder.env("LD_PRELOAD", GUEST_FASTMEM_SO);
+    }
+
     if cfg.host_port == 0 {
         builder = builder.redirect_listeners(Ipv4Addr::LOCALHOST);
     }
@@ -798,6 +814,94 @@ fn build_postgres_sandbox(
     }
 
     Ok(builder)
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct InitrdProbeKey {
+    path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+    entry: String,
+}
+
+/// Check whether an uncompressed `newc` (`070701`/`070702`) CPIO initrd contains
+/// `entry_path` (cached by `(path, size, mtime)` across repeated cold-boot runs).
+pub fn initrd_contains_entry(initrd_path: &Path, entry_path: &str) -> Result<bool> {
+    static CACHE: OnceLock<Mutex<HashMap<InitrdProbeKey, bool>>> = OnceLock::new();
+
+    let want = entry_path.trim_start_matches("./").trim_start_matches('/');
+    let meta = std::fs::metadata(initrd_path)
+        .with_context(|| format!("stat initrd {}", initrd_path.display()))?;
+    let key = InitrdProbeKey {
+        path: initrd_path.to_path_buf(),
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        entry: want.to_owned(),
+    };
+
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(&found) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return Ok(found);
+    }
+
+    let mut file = std::fs::File::open(initrd_path)
+        .with_context(|| format!("open initrd {}", initrd_path.display()))?;
+    let found = scan_newc_cpio_for_entry(&mut file, want)
+        .with_context(|| format!("scan CPIO headers in {}", initrd_path.display()))?;
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, found);
+    Ok(found)
+}
+
+fn scan_newc_cpio_for_entry<R: Read + Seek>(reader: &mut R, want: &str) -> Result<bool> {
+    let mut hdr = [0u8; 110];
+    loop {
+        match reader.read_exact(&mut hdr) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
+            Err(e) => return Err(e.into()),
+        }
+        if &hdr[0..6] != b"070701" && &hdr[0..6] != b"070702" {
+            bail!("unsupported CPIO header magic {:?}", &hdr[0..6]);
+        }
+        let filesize = u64::from_str_radix(
+            std::str::from_utf8(&hdr[54..62]).context("invalid CPIO c_filesize UTF-8")?,
+            16,
+        )
+        .context("invalid CPIO c_filesize hex")?;
+        let namesize = usize::from_str_radix(
+            std::str::from_utf8(&hdr[94..102]).context("invalid CPIO c_namesize UTF-8")?,
+            16,
+        )
+        .context("invalid CPIO c_namesize hex")?;
+        if namesize == 0 || namesize > 4096 {
+            bail!("invalid CPIO c_namesize {namesize}");
+        }
+
+        let mut name_buf = vec![0u8; namesize];
+        reader.read_exact(&mut name_buf)?;
+        let raw_name = name_buf
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(&name_buf[..], |nul| &name_buf[..nul]);
+        let name = std::str::from_utf8(raw_name).context("invalid CPIO entry name UTF-8")?;
+        if name == "TRAILER!!!" {
+            return Ok(false);
+        }
+        let norm = name.trim_start_matches("./").trim_start_matches('/');
+        if norm == want {
+            return Ok(true);
+        }
+
+        let hdr_plus_name = 110usize + namesize;
+        let name_pad = (4 - (hdr_plus_name % 4)) % 4;
+        let data_padded = (filesize + 3) & !3;
+        let skip = i64::try_from((name_pad as u64).saturating_add(data_padded))
+            .context("CPIO entry size overflow")?;
+        reader.seek(SeekFrom::Current(skip))?;
+    }
 }
 
 #[cfg(all(
@@ -900,5 +1004,57 @@ mod tests {
         ] {
             assert!(validate_loopback_listener(bad).is_err(), "{bad} must fail");
         }
+    }
+
+    fn push_newc_entry(buf: &mut Vec<u8>, name: &str, data: &[u8]) {
+        let namesize = name.len() + 1;
+        let header = format!(
+            "070701\
+             00000001\
+             000081ed\
+             00000000\
+             00000000\
+             00000001\
+             00000000\
+             {:08x}\
+             00000000\
+             00000000\
+             00000000\
+             00000000\
+             {:08x}\
+             00000000",
+            data.len(),
+            namesize,
+        );
+        assert_eq!(header.len(), 110);
+        buf.extend_from_slice(header.as_bytes());
+        buf.extend_from_slice(name.as_bytes());
+        buf.push(0);
+        while !buf.len().is_multiple_of(4) {
+            buf.push(0);
+        }
+        buf.extend_from_slice(data);
+        while !buf.len().is_multiple_of(4) {
+            buf.push(0);
+        }
+    }
+
+    #[test]
+    fn newc_cpio_scanner_detects_present_and_absent_entries() {
+        let mut archive = Vec::new();
+        push_newc_entry(&mut archive, "./etc/hosts", b"127.0.0.1 localhost\n");
+        push_newc_entry(
+            &mut archive,
+            "usr/local/lib/libfastmem.so",
+            b"\x7fELFfastmem",
+        );
+        push_newc_entry(&mut archive, "TRAILER!!!", b"");
+
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(tmp.path(), &archive).unwrap();
+
+        assert!(initrd_contains_entry(tmp.path(), GUEST_FASTMEM_SO).unwrap());
+        assert!(initrd_contains_entry(tmp.path(), "etc/hosts").unwrap());
+        assert!(!initrd_contains_entry(tmp.path(), "/usr/local/lib/missing.so").unwrap());
     }
 }

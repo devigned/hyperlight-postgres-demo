@@ -78,6 +78,7 @@ SMP without kernel changes:
 
 ```sh
 # 1. Build patched PostgreSQL 17.4 musl PIE + CPIO initrd (.build/postgres17.cpio)
+#    (on x86_64, also builds 0BSD /usr/local/lib/libfastmem.so unless --no-fast-memcpy)
 ./scripts/build-postgres-initrd.sh
 
 # 2. Optional: build unmodified native PostgreSQL 17.4 (.build/native-pg17) for --compare-native
@@ -130,7 +131,10 @@ HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
 Pass `--backend hyperlight` (default), `--backend native`, or `--compare-native`
 (`--backend both`). Add `--tpcb-steady-secs 3.0 --isolate-server` to measure
 sustained TPC-B throughput with isolated VM process (`server_cpu`) vs. benchmark
-client (`client_cpu`) accounting.
+client (`client_cpu`) accounting. On `x86_64`, `serve`, `sql`, and `bench`
+preload `/usr/local/lib/libfastmem.so` (`guest-postgres/fastmem_x86_64.c`,
+`0BSD` SSE2+ERMS `memcpy`/`memmove`) automatically when present in the initrd;
+pass `--no-fast-memcpy` to run stock `musl` on the same CPIO.
 
 ## Summary of Apple Silicon HVF vs. Native Results (`Apple M1 Max`, `smp/perf-v6`)
 

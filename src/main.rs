@@ -61,6 +61,10 @@ enum Commands {
         #[arg(long, default_value_os_t = default_initrd_path())]
         initrd: PathBuf,
 
+        /// Disable `LD_PRELOAD=/usr/local/lib/libfastmem.so` on `x86_64` guests.
+        #[arg(long)]
+        no_fast_memcpy: bool,
+
         /// Optional external SMP kernel ELF override.
         #[arg(long, env = "HLUK_SMP_SYSCALL_KERNEL")]
         smp_kernel: Option<PathBuf>,
@@ -87,6 +91,10 @@ enum Commands {
         /// Path to PostgreSQL 17 CPIO initrd.
         #[arg(long, default_value_os_t = default_initrd_path())]
         initrd: PathBuf,
+
+        /// Disable `LD_PRELOAD=/usr/local/lib/libfastmem.so` on `x86_64` guests.
+        #[arg(long)]
+        no_fast_memcpy: bool,
 
         /// Optional external SMP kernel ELF override.
         #[arg(long, env = "HLUK_SMP_SYSCALL_KERNEL")]
@@ -139,6 +147,10 @@ enum Commands {
         #[arg(long)]
         isolate_server: bool,
 
+        /// Disable `LD_PRELOAD=/usr/local/lib/libfastmem.so` on `x86_64` guests.
+        #[arg(long)]
+        no_fast_memcpy: bool,
+
         /// Path to PostgreSQL 17 CPIO initrd.
         #[arg(long, default_value_os_t = default_initrd_path())]
         initrd: PathBuf,
@@ -173,6 +185,8 @@ enum Commands {
         #[arg(long)]
         parallel_workers_per_gather: Option<u32>,
         #[arg(long)]
+        no_fast_memcpy: bool,
+        #[arg(long)]
         initrd: PathBuf,
         #[arg(long)]
         smp_kernel: Option<PathBuf>,
@@ -193,6 +207,7 @@ async fn main() -> Result<()> {
             pgdata,
             durable_sync,
             initrd,
+            no_fast_memcpy,
             smp_kernel,
         } => {
             let cfg = PostgresSandboxConfig {
@@ -203,6 +218,7 @@ async fn main() -> Result<()> {
                 host_pgdata: pgdata,
                 durable_sync,
                 stream_logs: true,
+                no_fast_memcpy,
                 smp_kernel,
                 ..Default::default()
             };
@@ -233,6 +249,7 @@ async fn main() -> Result<()> {
             memory_mb,
             pgdata,
             initrd,
+            no_fast_memcpy,
             smp_kernel,
         } => {
             let cfg = PostgresSandboxConfig {
@@ -243,6 +260,7 @@ async fn main() -> Result<()> {
                 host_pgdata: pgdata,
                 durable_sync: false,
                 stream_logs: false,
+                no_fast_memcpy,
                 smp_kernel,
                 ..Default::default()
             };
@@ -316,6 +334,7 @@ async fn main() -> Result<()> {
             txns_per_client,
             tpcb_steady_secs,
             isolate_server,
+            no_fast_memcpy,
             initrd,
             native_postgres,
             native_pgdata_template,
@@ -341,6 +360,7 @@ async fn main() -> Result<()> {
                 txns_per_client,
                 tpcb_steady_secs,
                 isolate_server,
+                no_fast_memcpy,
                 smp_kernel,
                 up_kernel: None,
                 native_postgres,
@@ -376,6 +396,7 @@ async fn main() -> Result<()> {
             cpus,
             memory_mb,
             parallel_workers_per_gather,
+            no_fast_memcpy,
             initrd,
             smp_kernel,
         } => {
@@ -388,6 +409,7 @@ async fn main() -> Result<()> {
                 durable_sync: false,
                 stream_logs: false,
                 parallel_workers_per_gather,
+                no_fast_memcpy,
                 smp_kernel,
                 ..Default::default()
             };

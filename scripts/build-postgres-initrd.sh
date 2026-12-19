@@ -7,6 +7,27 @@
 
 set -euo pipefail
 
+ENABLE_FAST_MEMCPY=1
+if [[ "${NO_FAST_MEMCPY:-0}" == "1" ]]; then
+    ENABLE_FAST_MEMCPY=0
+fi
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --no-fast-memcpy)
+            ENABLE_FAST_MEMCPY=0
+            shift
+            ;;
+        -h|--help)
+            echo "usage: $0 [--no-fast-memcpy]"
+            exit 0
+            ;;
+        *)
+            echo "error: unknown option: $1 (expected --no-fast-memcpy)" >&2
+            exit 1
+            ;;
+    esac
+done
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEFAULT_PG_VERSION="17.4"
 DEFAULT_PG_SHA256="c4605b73fea11963406699f949b966e5d173a7ee0ccaef8938dec0ca8a995fe7"
@@ -44,9 +65,21 @@ OUT_SYMLINK="${BUILD_DIR}/postgres17.cpio"
 OUT_PGDATA_TEMPLATE="${BUILD_DIR}/pgdata-template"
 
 if [[ "${FORCE_REBUILD:-0}" != "1" && -f "${OUT_CPIO}" && -d "${OUT_PGDATA_TEMPLATE}" ]]; then
-    ln -sf "$(basename "${OUT_CPIO}")" "${OUT_SYMLINK}"
-    echo "initrd already built: ${OUT_CPIO} ($(wc -c < "${OUT_CPIO}" | tr -d ' ') bytes)"
-    exit 0
+    CACHE_MATCH=1
+    if [[ "${ARCH_TAG}" == "x86_64" ]] && command -v cpio >/dev/null 2>&1; then
+        HAS_FASTMEM=0
+        if cpio -it --quiet < "${OUT_CPIO}" 2>/dev/null | awk '$0 == "usr/local/lib/libfastmem.so" || $0 == "./usr/local/lib/libfastmem.so" { found = 1 } END { exit !found }'; then
+            HAS_FASTMEM=1
+        fi
+        if [[ "${HAS_FASTMEM}" != "${ENABLE_FAST_MEMCPY}" ]]; then
+            CACHE_MATCH=0
+        fi
+    fi
+    if [[ "${CACHE_MATCH}" == "1" ]]; then
+        ln -sf "$(basename "${OUT_CPIO}")" "${OUT_SYMLINK}"
+        echo "initrd already built: ${OUT_CPIO} ($(wc -c < "${OUT_CPIO}" | tr -d ' ') bytes)"
+        exit 0
+    fi
 fi
 
 mkdir -p "${BUILD_DIR}" "${SRC_CACHE}"
@@ -72,11 +105,12 @@ echo "building PostgreSQL ${PG_VERSION} (${DOCKER_PLATFORM}) initrd via Docker a
 
 docker run --rm \
     --platform "${DOCKER_PLATFORM}" \
-    -v "${REPO_ROOT}/guest-postgres/patches:/patches:ro" \
+    -v "${REPO_ROOT}/guest-postgres:/guest-postgres:ro" \
     -v "${SRC_CACHE}:/src-cache:ro" \
     -v "${BUILD_DIR}:/out" \
     -e "PG_VERSION=${PG_VERSION}" \
     -e "ARCH_TAG=${ARCH_TAG}" \
+    -e "ENABLE_FAST_MEMCPY=${ENABLE_FAST_MEMCPY}" \
     -e "HOST_UID=$(id -u)" \
     -e "HOST_GID=$(id -g)" \
     alpine:3.21 /bin/sh -eu -c '
@@ -86,7 +120,7 @@ docker run --rm \
         tar -xjf "/src-cache/postgresql-${PG_VERSION}.tar.bz2" -C /work
         cd "/work/postgresql-${PG_VERSION}"
 
-        for p in /patches/*.patch; do
+        for p in /guest-postgres/patches/*.patch; do
             echo "applying $(basename "$p") ..."
             patch -p1 < "$p"
         done
@@ -171,6 +205,7 @@ EOF
             /stage/rootfs/bin \
             /stage/rootfs/lib \
             /stage/rootfs/usr/lib \
+            /stage/rootfs/usr/local/lib \
             /stage/rootfs/usr/local/pgsql/bin \
             /stage/rootfs/usr/local/pgsql/lib \
             /stage/rootfs/usr/local/pgsql/share/timezone \
@@ -178,6 +213,21 @@ EOF
             /stage/rootfs/tmp \
             /stage/rootfs/var/tmp \
             /stage/rootfs/run/postgresql
+
+        if [ "${ARCH_TAG}" = "x86_64" ] && [ "${ENABLE_FAST_MEMCPY}" = "1" ]; then
+            echo "building /usr/local/lib/libfastmem.so (0BSD x86_64 SSE2+ERMS) ..."
+            gcc -O3 -msse2 -mno-avx -fno-builtin -fPIC -shared \
+                -Wl,-Bsymbolic -Wl,-soname,libfastmem.so \
+                /guest-postgres/fastmem_x86_64.c \
+                -o /stage/rootfs/usr/local/lib/libfastmem.so
+            strip --strip-unneeded /stage/rootfs/usr/local/lib/libfastmem.so
+            if ! objdump -d /stage/rootfs/usr/local/lib/libfastmem.so \
+                | awk -F'\''\t'\'' '\''NF >= 3 { insns++; if ($3 ~ /^v[a-z0-9]/) bad = 1 } END { exit (insns > 0 && !bad) ? 0 : 1 }'\''; then
+                echo "error: empty disassembly or unexpected VEX-prefixed instruction in libfastmem.so" >&2
+                exit 1
+            fi
+            chmod 0755 /stage/rootfs/usr/local/lib/libfastmem.so
+        fi
 
         cp -a /usr/local/pgsql/bin/postgres /stage/rootfs/usr/local/pgsql/bin/postgres
         ln -sf /usr/local/pgsql/bin/postgres /stage/rootfs/bin/postgres

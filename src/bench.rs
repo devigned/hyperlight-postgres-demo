@@ -74,6 +74,7 @@ pub struct BenchConfig {
     pub txns_per_client: usize,
     pub tpcb_steady_secs: f64,
     pub isolate_server: bool,
+    pub no_fast_memcpy: bool,
     pub smp_kernel: Option<PathBuf>,
     pub up_kernel: Option<PathBuf>,
     pub native_postgres: Option<PathBuf>,
@@ -94,6 +95,7 @@ impl Default for BenchConfig {
             txns_per_client: 4,
             tpcb_steady_secs: 0.0,
             isolate_server: false,
+            no_fast_memcpy: false,
             smp_kernel: std::env::var_os("HLUK_SMP_SYSCALL_KERNEL").map(PathBuf::from),
             up_kernel: None,
             native_postgres: std::env::var_os("HLPG_NATIVE_POSTGRES").map(PathBuf::from),
@@ -141,6 +143,9 @@ impl IsolatedHyperlightServer {
             .stderr(Stdio::inherit());
         if let Some(pw) = cfg.parallel_workers_per_gather {
             cmd.arg("--parallel-workers-per-gather").arg(pw.to_string());
+        }
+        if cfg.no_fast_memcpy {
+            cmd.arg("--no-fast-memcpy");
         }
         if let Some(ref k) = cfg.smp_kernel {
             cmd.arg("--smp-kernel").arg(k);
@@ -387,6 +392,7 @@ pub async fn run_benchmark_suite(cfg: &BenchConfig) -> Result<PostgresBenchRepor
                 durable_sync: false,
                 stream_logs: false,
                 parallel_workers_per_gather: Some(vcpus.saturating_sub(1)),
+                no_fast_memcpy: cfg.no_fast_memcpy,
                 smp_kernel: cfg.smp_kernel.clone(),
                 up_kernel: cfg.up_kernel.clone(),
             };
@@ -664,6 +670,7 @@ async fn bench_cold_boot(
             durable_sync: false,
             stream_logs: false,
             parallel_workers_per_gather: Some(vcpus.saturating_sub(1)),
+            no_fast_memcpy: cfg.no_fast_memcpy,
             smp_kernel: cfg.smp_kernel.clone(),
             up_kernel: cfg.up_kernel.clone(),
         };
