@@ -64,7 +64,8 @@ SMP without kernel changes:
 
 ## Prerequisites
 
-- Docker (`linux/arm64` on Apple Silicon; `linux/amd64` on x86-64) to build the
+- Podman (preferred, auto-selected by `scripts/build-postgres-initrd.sh`) or
+  Docker (`linux/arm64` on Apple Silicon; `linux/amd64` on x86-64) to build the
   reproducible `alpine:3.21` `musl` PIE rootfs CPIO.
 - Rust `1.100.1` (selected automatically via `rust-toolchain.toml`).
 - Platform hypervisor:

@@ -101,9 +101,25 @@ if [[ "${GOT_SHA}" != "${PG_SHA256}" ]]; then
     exit 1
 fi
 
-echo "building PostgreSQL ${PG_VERSION} (${DOCKER_PLATFORM}) initrd via Docker alpine:3.21 ..."
+if [[ -n "${CONTAINER_RUNTIME:-}" ]]; then
+    RUNTIME_BIN="${CONTAINER_RUNTIME}"
+elif command -v podman >/dev/null 2>&1; then
+    RUNTIME_BIN="$(command -v podman)"
+elif [[ -x /opt/homebrew/bin/podman ]]; then
+    RUNTIME_BIN="/opt/homebrew/bin/podman"
+elif [[ -x /opt/podman/bin/podman ]]; then
+    RUNTIME_BIN="/opt/podman/bin/podman"
+elif command -v docker >/dev/null 2>&1; then
+    RUNTIME_BIN="$(command -v docker)"
+else
+    echo "error: neither podman nor docker found (set CONTAINER_RUNTIME=...)" >&2
+    exit 1
+fi
+RUNTIME_NAME="$(basename "${RUNTIME_BIN}")"
 
-docker run --rm \
+echo "building PostgreSQL ${PG_VERSION} (${DOCKER_PLATFORM}) initrd via ${RUNTIME_NAME} alpine:3.21 ..."
+
+"${RUNTIME_BIN}" run --rm \
     --platform "${DOCKER_PLATFORM}" \
     -v "${REPO_ROOT}/guest-postgres:/guest-postgres:ro" \
     -v "${SRC_CACHE}:/src-cache:ro" \
@@ -111,9 +127,8 @@ docker run --rm \
     -e "PG_VERSION=${PG_VERSION}" \
     -e "ARCH_TAG=${ARCH_TAG}" \
     -e "ENABLE_FAST_MEMCPY=${ENABLE_FAST_MEMCPY}" \
-    -e "HOST_UID=$(id -u)" \
-    -e "HOST_GID=$(id -g)" \
-    alpine:3.21 /bin/sh -eu -c '
+    docker.io/library/alpine:3.21 /bin/sh -eu -c '
+        OUT_OWNER="$(stat -c '\''%u:%g'\'' /out)"
         apk add --no-cache build-base bison flex perl linux-headers cpio su-exec binutils >/dev/null
 
         mkdir -p /work /stage/rootfs
@@ -290,7 +305,7 @@ EOF
             find . -mindepth 1 | sed '\''s|^\./||'\'' | LC_ALL=C sort | cpio -o -H newc --quiet > "/out/postgres17-${ARCH_TAG}.cpio.tmp"
         )
         mv "/out/postgres17-${ARCH_TAG}.cpio.tmp" "/out/postgres17-${ARCH_TAG}.cpio"
-        chown -R "${HOST_UID}:${HOST_GID}" /out/pgdata-template "/out/postgres17-${ARCH_TAG}.cpio"
+        chown -R "${OUT_OWNER}" /out/pgdata-template "/out/postgres17-${ARCH_TAG}.cpio"
     '
 
 chmod 0700 "${OUT_PGDATA_TEMPLATE}"
