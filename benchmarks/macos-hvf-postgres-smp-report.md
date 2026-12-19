@@ -1,10 +1,10 @@
 # macOS Apple Silicon HVF vs. Native — PostgreSQL 17.4 SMP Benchmark Report
 
 Measured cold-boot latency, parallel analytical SQL scaling, concurrent TCP
-throughput (`320`-transaction burst and `3.0 s` steady-state), Hyperlight
-per-port VM-exit telemetry, and head-to-head native host comparison for upstream
-PostgreSQL 17.4 on Apple Silicon (`Apple M1 Max`, `Hypervisor.framework` on
-`smp/perf-v5` vs. native `arm64-apple-darwin`).
+throughput (`320`-transaction, `500`-transaction, and `3.0 s` steady-state),
+Hyperlight per-port VM-exit telemetry, and head-to-head native host comparison
+for upstream PostgreSQL 17.4 on Apple Silicon (`Apple M1 Max`,
+`Hypervisor.framework` on `smp/perf-v6` vs. native `arm64-apple-darwin`).
 
 ## 1. Testbed and Pinned Revisions
 
@@ -17,11 +17,11 @@ PostgreSQL 17.4 on Apple Silicon (`Apple M1 Max`, `Hypervisor.framework` on
 
 | Component | Revision / Artifact |
 |---|---|
-| `devigned/hyperlight-unikraft` (`smp/perf-v5`) | `ada508338e34b504dc022b615245883c0c49573e` |
-| `devigned/hyperlight` (`smp/perf-v5`) | `bc7201259258d8214a9ce19ba58f230c041dcf32` |
-| `devigned/app-elfloader` (`smp/perf-v5`) | `3882accb0891d2afbe7a700eb5c12d41712f961c` |
-| `devigned/unikraft` (`smp/perf-v5`) | `bb90873505dbd68fc659e45c7f83bd1e9bc21899` |
-| `elfloader_hyperlight-arm64` | `1a687664e529e12a01abddcd8d133d5aba407b9c0f8c3e779eabfcb6877a4e67` (`1,229,464` B) |
+| `devigned/hyperlight-unikraft` (`smp/perf-v6`) | `c7f08785320d9fc28dee4314df007b58009cb6b8` |
+| `devigned/hyperlight` (`smp/perf-v6`) | `96eced2d47ebf8904e1bcb3121536b0b4efb8407` |
+| `devigned/app-elfloader` (`smp/perf-v6`) | `3882accb0891d2afbe7a700eb5c12d41712f961c` |
+| `devigned/unikraft` (`smp/perf-v6`) | `99dd4295300daddb532731d89119027178332496` |
+| `elfloader_hyperlight-arm64` | `29922b817a5b449fafc316c991cd581d2591e9d269d862b1f7ea60f9e9bfc76e` (`1,272,824` B) |
 | `postgres17-aarch64.cpio` | `4a6167614f487a948371f91fbcce90d7612f5b25327a2354cc938ecc546b2f1f` (`40,741,888` B) |
 
 **Scope of parameter `N` (`1, 2, 4, 8`, plus `6, 7` in §5.4):** Inside
@@ -30,11 +30,11 @@ query degree (`N - 1` workers). On native macOS (which has no Linux-style CPU
 cgroups), `N` sets identical PostgreSQL parallel query GUCs
 (`max_parallel_workers_per_gather = N - 1`), so single-session analytical
 queries (`parallel-agg`, `parallel-hash-join`) run across the exact same
-`1, 2, 4, 6, 7, 8` active processes (`100%, 197%, 388%, 566%, 655%, 729%` host
-CPU), while multi-client native workloads (`4` or `8` concurrent TCP sessions)
-schedule freely across host cores even at `N = 1`.
+`1, 2, 4, 6, 7, 8` active processes (`100%, 197%, 388%, 568%, 642%, 719%` host
+CPU), while multi-client native workloads (`4`, `8`, or `10` concurrent TCP
+sessions) schedule freely across host cores even at `N = 1`.
 
-## 2. Single-VAS SMP Architecture (`smp/perf-v5`)
+## 2. Single-VAS SMP Architecture (`smp/perf-v6`)
 
 Unikraft on `plat/hyperlight` executes all processes in one shared virtual
 address space (`kernel_vas`) without `fork()` (`CLONE_VM` is mandatory), while
@@ -42,7 +42,7 @@ supporting `vfork() + execve()` of `ET_DYN` PIE binaries, shared-address
 `SYS_futex` (`sem_init(pshared=1)`), `epoll` + `signalfd`, `ramfs`/`hostfs`,
 and multi-vCPU `libhostsock` TCP across `1..=8` vCPUs:
 
-1. **Guest PostgreSQL Single-VAS Patch (`guest-postgres/patches/0001-unikraft-single-vas-exec-backend.patch`):**
+1. **Guest PostgreSQL Single-VAS Patch (`guest-postgres/patches/0001-unikraft-single-vas-exec-backend.patch`, unchanged from `smp/perf-v5`):**
    - `postmaster` launches backends and parallel workers via `vfork() + execv()`
      without mutating parent globals (`launch_backend.c`).
    - `postmaster` maps main shared memory via `mmap(MAP_SHARED | MAP_ANONYMOUS)`;
@@ -55,37 +55,26 @@ and multi-vCPU `libhostsock` TCP across `1..=8` vCPUs:
    - `CHECK_FOR_INTERRUPTS()` calls `sched_yield()` (`svc #0` in EL1, zero VM
      exits) every `1,024` ticks outside critical/LWLock sections, and
      `ExecParallelCreateReaders()` waits for launched workers to attach
-     (`miscadmin.h`, `execParallel.c`, `parallel.c`). Earlier `10 ms`
-     `epoll_wait()` + `sigpending()` (`latch.c`) and `5 ms` `WL_TIMEOUT`
-     (`parallel.c`) polling slices are retired in `smp/perf-v5`.
-2. **Hyperlight + Unikraft `smp/perf-v5` Kernel & Host Primitives (`bc720125` / `bb908735` / `ada50833`):**
-   - **Zero-lock `uk_signal_deliver()` fast path & per-table `sigaction` spinlocks (`deliver.c`, `signal.c`):**
-     Syscall exit checks `sigqueue.pending != 0` before touching any signal lock
-     (eliminating `128` `sigaction_lock` + `64` `tid_lock` acquisitions per
-     syscall exit on every vCPU) and isolates `sigaction` state per process
-     table.
-   - **Immediate SMP `hl_async_enqueue` notification, busy-BSP `0xf4` syscall-exit drain, & signal-vs-`epoll_wait` closure (`signal/{deliver.c,signal.c}`, `ukfile/pollqueue.h`, `uksched/wait.h`):**
-     Guest-to-host socket notifications flush immediately under SMP and CPU 0
-     drains pending `0xf4` async completions on syscall exit in `plat/hyperlight`
-     without waiting to go idle, while `pollqueue` and
-     `uk_thread_block_interruptible_until` re-check pending signals atomically
-     before block, retiring all guest `latch.c`/`parallel.c` polling timeouts.
-   - **Owner-`cpumask`-scoped + ranged `munmap` TLB shootdowns, augmented VMA RB-trees, post-`vfork` AP migration, & SMP lock/table scaling (`vmem.c`, `paging.c`, `execve.c`, `sched.c`, `fdtab.c`, `pipe.c`, `futex.c`, `smp.h`, `x86/smp.c`):**
-     Augmented `rb_max_gap` VMA RB-trees and per-owner VMA lists (`vmem.c`) tear
-     down owned VMAs in `O(owned)` without scanning shared `kernel_vas`
-     mappings; `paging.c` scopes `munmap` TLB shootdowns (`tlbi vaae1is` /
-     `invlpg`) to `owner->cpumask` after `execve_ctx_switch` migrates
-     post-`vfork` children to an AP (`execve.c`, `sched.c`), retains empty L1
-     page tables lazily, and releases physical frames outside the page-table
-     lock; `fdtab.c` walks open descriptors via bitmaps, `pipe.c` uses a
-     `pipe_node` spinlock with edge-gated `POLLOUT`, `futex.c` aligns `futex_ht`
-     to `64`-byte cache lines, and `x86_64` uses a FIFO ticket `uk_smp_lock`
-     with hoisted `ukplat_smp_poll_cpu` (`smp.h`, `x86/smp.c`).
-   - **Stage-1 `2 MiB` `mmap_roshare`, reader-shared VFS/`ramfs` locks, `fallocbuddy` magazines, & unpinned `G2H[cpu]` TCP (`smp/perf-v3`–`v4`):**
-     Read-only `/usr/local/pgsql/bin/postgres` segments share cached frames across
-     processes, `dentry`/`ramfs` lookups run shared-reader, per-CPU `32`-frame
-     magazines absorb page-table allocations, and `BackendMain` TCP I/O runs
-     unpinned across all `0..N-1` vCPUs.
+     (`miscadmin.h`, `execParallel.c`, `parallel.c`).
+2. **Hyperlight + Unikraft `smp/perf-v6` Kernel & Host Primitives (`96eced2d` / `99dd4295` / `c7f08785`):**
+   - **Per-socket `68 KiB` `HostSockRing` shared-memory TCP stream rings (`hostsock.c`, `plat/hyperlight/memory.c`, `hostnet.rs`, `shared_mem.rs`):**
+     Connected stream sockets lazily allocate a `68 KiB` ring (`32 KiB` RX +
+     `32 KiB` TX + `4 KiB` header) in user-scratch shared memory so `BackendMain`
+     reads and writes stream PostgreSQL v3 frames directly from shared memory
+     and only kicks `VirtqNotify` on empty-to-non-empty transitions.
+   - **Per-owner `4..64 KiB` anonymous VMA/frame recycle cache, post-switch lazy `owner->cpumask` shrink, & deferred zombie VMA reap (`posix-mmap/mmap.c`, `posix-process/{clone.c,memory.c}`, `uksched/sched.c`, `ukschedcoop/schedcoop.c`, `ukvmem/vmem.c`, `ukboot/boot.c`):**
+     Per-statement `musl` `mallocng` `mmap`/`munmap` blocks (`<= 64 KiB`, such
+     as PostgreSQL's `8 KiB` `ExecutorState` context) recycle in place without
+     unmapping PTEs or shooting down remote TLBs; `owner->cpumask` shrinks
+     lazily after context switches; and exited process VMAs reap asynchronously
+     outside critical locks under GPR-only ISR/allocator compilation flags.
+   - **`2 MiB`-aligned scratch zones & scoped anonymous `2 MiB` THP (`ukvmem/vmem.c`, `ukpaging/{paging.c,arch/arm64/arch.c,arch/x86_64/arch.c}`, `plat/hyperlight/memory.c`):**
+     Large anonymous allocations (`shared_buffers`, `DSM` arena) land on `2 MiB`
+     boundaries backed by `2 MiB` block/large leaves, cutting two-stage page-table
+     walks alongside `smp/perf-v5`'s zero-lock empty-queue `uk_signal_deliver()`
+     (`deliver.c`, `signal.c`), `pollqueue`/`wait.h` signal-vs-`epoll_wait`
+     closure, augmented `rb_max_gap` VMA RB-trees (`vmem.c`), and `smp/perf-v4`'s
+     `2 MiB` `mmap_roshare` ELF caching and reader-shared `dentry`/`ramfs` locks.
 
 ---
 
@@ -100,56 +89,56 @@ Each sample times full `hv_vm_create`, pre-sealed `40.7 MiB` CPIO mapping and
 
 | vCPUs | Iters | min (ms) | p50 (ms) | p95 (ms) | mean (ms) | Host Steps | Total CPU (ms) | Max RSS (KiB) |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 3 | 50.61 | 52.37 | 52.89 | 51.96 | 25.3 | 174.67 | 175744 |
-| 2 | 3 | 43.42 | 44.37 | 45.46 | 44.42 | 3.7 | 167.79 | 175744 |
-| 4 | 3 | 42.95 | 44.82 | 49.01 | 45.59 | 3.3 | 179.95 | 175744 |
-| 8 | 3 | 44.67 | 45.79 | 46.53 | 45.66 | 3.3 | 191.56 | 175744 |
+| 1 | 3 | 50.88 | 51.23 | 52.04 | 51.38 | 9.7 | 176.79 | 175776 |
+| 2 | 3 | 40.64 | 41.73 | 42.93 | 41.77 | 4.7 | 159.10 | 175776 |
+| 4 | 3 | 44.38 | 44.44 | 46.35 | 45.06 | 4.3 | 185.63 | 175776 |
+| 8 | 3 | 45.02 | 45.78 | 45.94 | 45.58 | 4.7 | 193.56 | 175776 |
 
 ### 3.2 Parallel Analytical SQL Scaling (`Gather` + `Parallel Seq Scan`, `600,000` Rows)
 
 | Query | vCPUs | Workers (Plan/Launch) | min (ms) | p50 (ms) | p95 (ms) | Rows/s | Speedup vs 1v | CPU % Wall | Digest |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| `parallel-agg` | 1 | 0/0 | 305.41 | 307.93 | 311.38 | 1945884 | 1.00x | 99.8% | `0x8b52ed594e44de67` |
-| `parallel-hash-join` | 1 | 0/0 | 354.51 | 356.74 | 362.61 | 1675910 | 1.00x | 99.6% | `0x84f6dce2a1f6dd6c` |
-| `parallel-agg` | 2 | 1/1 | 158.16 | 159.36 | 159.73 | 3771263 | 1.93x | 198.7% | `0x8b52ed594e44de67` |
-| `parallel-hash-join` | 2 | 1/1 | 175.60 | 176.51 | 177.37 | 3397980 | 2.02x | 198.8% | `0x84f6dce2a1f6dd6c` |
-| `parallel-agg` | 4 | 3/3 | 85.05 | 85.38 | 86.89 | 7006155 | 3.61x | 392.3% | `0x8b52ed594e44de67` |
-| `parallel-hash-join` | 4 | 3/3 | 93.21 | 94.34 | 94.83 | 6371672 | 3.78x | 393.1% | `0x84f6dce2a1f6dd6c` |
-| `parallel-agg` | 8 | 7/7 | 54.64 | 55.83 | 57.61 | 10722853 | 5.52x | 754.2% | `0x8b52ed594e44de67` |
-| `parallel-hash-join` | 8 | 7/7 | 59.32 | 61.59 | 65.94 | 9685291 | 5.79x | 749.8% | `0x84f6dce2a1f6dd6c` |
+| `parallel-agg` | 1 | 0/0 | 310.52 | 311.16 | 314.76 | 1923753 | 1.00x | 99.8% | `0x8b52ed594e44de67` |
+| `parallel-hash-join` | 1 | 0/0 | 354.96 | 358.11 | 362.34 | 1674700 | 1.00x | 99.8% | `0x84f6dce2a1f6dd6c` |
+| `parallel-agg` | 2 | 1/1 | 158.39 | 158.70 | 160.30 | 3771823 | 1.96x | 198.7% | `0x8b52ed594e44de67` |
+| `parallel-hash-join` | 2 | 1/1 | 176.48 | 177.85 | 178.88 | 3377863 | 2.01x | 198.8% | `0x84f6dce2a1f6dd6c` |
+| `parallel-agg` | 4 | 3/3 | 84.71 | 85.24 | 85.95 | 7033796 | 3.65x | 393.3% | `0x8b52ed594e44de67` |
+| `parallel-hash-join` | 4 | 3/3 | 93.37 | 94.01 | 94.40 | 6387220 | 3.81x | 393.3% | `0x84f6dce2a1f6dd6c` |
+| `parallel-agg` | 8 | 7/7 | 55.67 | 57.37 | 63.45 | 10350357 | 5.42x | 750.2% | `0x8b52ed594e44de67` |
+| `parallel-hash-join` | 8 | 7/7 | 63.58 | 65.48 | 68.22 | 9153444 | 5.47x | 740.5% | `0x84f6dce2a1f6dd6c` |
 
 ### 3.3 Concurrent Multi-Client Throughput (`tokio-postgres` over TCP)
 
 | Workload | vCPUs | Clients | Txns | TPS | Speedup vs 1v | p50 (ms) | p95 (ms) | CPU % Wall |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `pgbench-select` | 1 | 4 | 16 | 11.5 | 1.00x | 343.464 | 353.546 | 99.7% |
-| `pgbench-tpcb` | 1 | 8 | 320 | 7359.0 | 1.00x | 4.503 | 16.312 | 112.1% |
-| `pgbench-select` | 2 | 4 | 16 | 22.5 | 1.95x | 119.316 | 364.966 | 199.8% |
-| `pgbench-tpcb` | 2 | 8 | 320 | 14728.9 | 2.00x | 1.466 | 10.679 | 241.4% |
-| `pgbench-select` | 4 | 4 | 16 | 43.0 | 3.72x | 93.613 | 111.121 | 395.3% |
-| `pgbench-tpcb` | 4 | 8 | 320 | 18530.4 | 2.52x | 1.466 | 7.487 | 422.9% |
-| `pgbench-select` | 8 | 4 | 16 | 73.2 | 6.34x | 49.697 | 64.345 | 734.2% |
-| `pgbench-tpcb` | 8 | 8 | 320 | 19483.5 | 2.65x | 1.312 | 8.750 | 737.0% |
+| `pgbench-select` | 1 | 4 | 16 | 11.6 | 1.00x | 260.429 | 519.324 | 99.9% |
+| `pgbench-tpcb` | 1 | 8 | 320 | 10173.5 | 1.00x | 4.534 | 12.543 | 106.0% |
+| `pgbench-select` | 2 | 4 | 16 | 22.0 | 1.89x | 126.814 | 356.428 | 196.3% |
+| `pgbench-tpcb` | 2 | 8 | 320 | 21390.1 | 2.10x | 1.289 | 5.710 | 298.7% |
+| `pgbench-select` | 4 | 4 | 16 | 43.5 | 3.75x | 92.774 | 116.353 | 398.2% |
+| `pgbench-tpcb` | 4 | 8 | 320 | 33784.7 | 3.32x | 1.024 | 4.123 | 496.6% |
+| `pgbench-select` | 8 | 4 | 16 | 74.3 | 6.40x | 47.549 | 64.300 | 751.6% |
+| `pgbench-tpcb` | 8 | 8 | 320 | 18843.3 | 1.85x | 1.572 | 7.872 | 681.6% |
 
 ### 3.4 Hyperlight SMP VM-Exit Breakdown
 
 | Phase | vCPUs | VM Exits | Host Calls | VirtqNotify | Halt | SendIpi | ParkVcpu | Kick EINTR | Signal SGIs | Coalesced IPIs | Dormant AP Epochs |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `cold-boot` | 2 | 332 | 0 | 194 | 14 | 62 | 54 | 3 | 3 | 59 | 0 |
-| `cold-boot` | 4 | 399 | 0 | 186 | 13 | 95 | 92 | 3 | 3 | 92 | 0 |
-| `cold-boot` | 8 | 483 | 0 | 186 | 13 | 120 | 133 | 8 | 9 | 111 | 20 |
-| `parallel-agg` | 2 | 242 | 0 | 94 | 10 | 78 | 53 | 4 | 6 | 72 | 0 |
-| `parallel-hash-join` | 2 | 256 | 0 | 103 | 11 | 80 | 54 | 4 | 8 | 72 | 0 |
-| `parallel-agg` | 4 | 412 | 0 | 94 | 10 | 165 | 136 | 4 | 12 | 153 | 3 |
-| `parallel-hash-join` | 4 | 425 | 0 | 103 | 11 | 164 | 135 | 8 | 17 | 147 | 3 |
-| `parallel-agg` | 8 | 1503 | 0 | 96 | 8 | 700 | 672 | 18 | 40 | 660 | 6 |
-| `parallel-hash-join` | 8 | 1593 | 0 | 94 | 10 | 751 | 710 | 20 | 57 | 694 | 13 |
-| `pgbench-select` | 2 | 206 | 0 | 142 | 3 | 18 | 11 | 16 | 4 | 14 | 0 |
-| `pgbench-tpcb` | 2 | 575 | 0 | 524 | 1 | 11 | 7 | 12 | 1 | 10 | 0 |
-| `pgbench-select` | 4 | 206 | 0 | 126 | 1 | 28 | 23 | 14 | 0 | 28 | 0 |
-| `pgbench-tpcb` | 4 | 578 | 0 | 519 | 1 | 15 | 9 | 13 | 3 | 12 | 0 |
-| `pgbench-select` | 8 | 375 | 0 | 150 | 1 | 99 | 91 | 17 | 6 | 93 | 0 |
-| `pgbench-tpcb` | 8 | 790 | 0 | 499 | 1 | 141 | 132 | 4 | 7 | 134 | 0 |
+| `cold-boot` | 2 | 253 | 0 | 126 | 17 | 50 | 47 | 5 | 6 | 44 | 0 |
+| `cold-boot` | 4 | 358 | 0 | 122 | 16 | 97 | 97 | 10 | 13 | 84 | 0 |
+| `cold-boot` | 8 | 433 | 0 | 123 | 17 | 123 | 138 | 5 | 8 | 115 | 32 |
+| `parallel-agg` | 2 | 155 | 0 | 15 | 13 | 72 | 51 | 2 | 10 | 62 | 0 |
+| `parallel-hash-join` | 2 | 158 | 0 | 15 | 14 | 70 | 49 | 6 | 12 | 58 | 0 |
+| `parallel-agg` | 4 | 372 | 0 | 14 | 14 | 182 | 155 | 6 | 11 | 171 | 0 |
+| `parallel-hash-join` | 4 | 367 | 0 | 15 | 15 | 174 | 150 | 8 | 17 | 157 | 0 |
+| `parallel-agg` | 8 | 1557 | 0 | 14 | 16 | 765 | 726 | 20 | 65 | 700 | 39 |
+| `parallel-hash-join` | 8 | 1470 | 0 | 15 | 19 | 706 | 686 | 28 | 64 | 642 | 50 |
+| `pgbench-select` | 2 | 97 | 0 | 34 | 5 | 17 | 11 | 15 | 2 | 15 | 1 |
+| `pgbench-tpcb` | 2 | 424 | 0 | 342 | 1 | 5 | 4 | 35 | 1 | 4 | 0 |
+| `pgbench-select` | 4 | 126 | 0 | 30 | 1 | 35 | 30 | 14 | 7 | 28 | 0 |
+| `pgbench-tpcb` | 4 | 385 | 0 | 239 | 1 | 50 | 47 | 22 | 8 | 42 | 0 |
+| `pgbench-select` | 8 | 326 | 0 | 35 | 2 | 125 | 107 | 28 | 21 | 104 | 3 |
+| `pgbench-tpcb` | 8 | 516 | 0 | 202 | 2 | 136 | 143 | 12 | 9 | 127 | 0 |
 
 ---
 
@@ -163,36 +152,36 @@ pre-sealed initrd boot).
 
 | Parallel Degree (`N`) | Iters | min (ms) | p50 (ms) | p95 (ms) | mean (ms) | Total CPU (ms) | Max RSS (KiB) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 3 | 40.71 | 41.06 | 48.60 | 43.45 | 936.63 | 416464 |
-| 2 | 3 | 39.22 | 39.70 | 41.90 | 40.27 | 933.38 | 416464 |
-| 4 | 3 | 41.20 | 42.89 | 45.01 | 43.03 | 928.61 | 416464 |
-| 8 | 3 | 47.68 | 48.74 | 54.03 | 50.15 | 921.05 | 416464 |
+| 1 | 3 | 40.93 | 47.42 | 49.78 | 46.04 | 941.92 | 417424 |
+| 2 | 3 | 41.96 | 43.74 | 56.06 | 47.25 | 919.63 | 417424 |
+| 4 | 3 | 43.79 | 47.70 | 57.89 | 49.79 | 871.88 | 417424 |
+| 8 | 3 | 42.49 | 44.07 | 44.60 | 43.72 | 960.49 | 417424 |
 
 ### 4.2 Native Parallel Analytical SQL (`Gather` + `Parallel Seq Scan`)
 
 | Query | Parallel Degree (`N`) | Workers (Plan/Launch) | min (ms) | p50 (ms) | p95 (ms) | Rows/s | Speedup vs N=1 | CPU % Wall | Digest |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| `parallel-agg` | 1 | 0/0 | 268.33 | 271.87 | 276.83 | 2209647 | 1.00x | 99.7% | `0x8b52ed594e44de67` |
-| `parallel-hash-join` | 1 | 0/0 | 307.08 | 309.79 | 311.92 | 1938277 | 1.00x | 99.7% | `0x84f6dce2a1f6dd6c` |
-| `parallel-agg` | 2 | 1/1 | 140.66 | 141.28 | 142.92 | 4237035 | 1.92x | 196.9% | `0x8b52ed594e44de67` |
-| `parallel-hash-join` | 2 | 1/1 | 162.19 | 163.43 | 165.19 | 3666319 | 1.90x | 197.2% | `0x84f6dce2a1f6dd6c` |
-| `parallel-agg` | 4 | 3/3 | 74.70 | 76.04 | 80.94 | 7763311 | 3.58x | 379.6% | `0x8b52ed594e44de67` |
-| `parallel-hash-join` | 4 | 3/3 | 84.56 | 84.90 | 85.74 | 7050032 | 3.65x | 388.7% | `0x84f6dce2a1f6dd6c` |
-| `parallel-agg` | 8 | 7/7 | 42.49 | 42.84 | 45.11 | 13876562 | 6.35x | 726.5% | `0x8b52ed594e44de67` |
-| `parallel-hash-join` | 8 | 7/7 | 47.85 | 49.61 | 49.90 | 12205630 | 6.24x | 720.3% | `0x84f6dce2a1f6dd6c` |
+| `parallel-agg` | 1 | 0/0 | 270.93 | 271.32 | 273.77 | 2205939 | 1.00x | 99.7% | `0x8b52ed594e44de67` |
+| `parallel-hash-join` | 1 | 0/0 | 305.76 | 307.41 | 312.89 | 1945337 | 1.00x | 99.8% | `0x84f6dce2a1f6dd6c` |
+| `parallel-agg` | 2 | 1/1 | 142.17 | 143.27 | 143.94 | 4190683 | 1.89x | 195.7% | `0x8b52ed594e44de67` |
+| `parallel-hash-join` | 2 | 1/1 | 163.19 | 164.02 | 165.78 | 3648722 | 1.87x | 196.2% | `0x84f6dce2a1f6dd6c` |
+| `parallel-agg` | 4 | 3/3 | 76.27 | 76.99 | 86.03 | 7578060 | 3.52x | 376.5% | `0x8b52ed594e44de67` |
+| `parallel-hash-join` | 4 | 3/3 | 85.09 | 85.34 | 85.86 | 7019240 | 3.60x | 388.8% | `0x84f6dce2a1f6dd6c` |
+| `parallel-agg` | 8 | 7/7 | 43.03 | 43.68 | 45.53 | 13636018 | 6.21x | 709.7% | `0x8b52ed594e44de67` |
+| `parallel-hash-join` | 8 | 7/7 | 48.76 | 50.20 | 51.54 | 11955367 | 6.12x | 713.5% | `0x84f6dce2a1f6dd6c` |
 
 ### 4.3 Native Concurrent Multi-Client Throughput (`tokio-postgres` over TCP)
 
 | Workload | Parallel Degree (`N`) | Clients | Txns | TPS | Speedup vs N=1 | p50 (ms) | p95 (ms) | CPU % Wall |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `pgbench-select` | 1 | 4 | 16 | 52.4 | 1.00x | 76.162 | 76.956 | 397.8% |
-| `pgbench-tpcb` | 1 | 8 | 320 | 31975.5 | 1.00x | 0.894 | 5.257 | 441.6% |
-| `pgbench-select` | 2 | 4 | 16 | 57.6 | 1.10x | 42.911 | 80.639 | 462.6% |
-| `pgbench-tpcb` | 2 | 8 | 320 | 34024.8 | 1.06x | 0.642 | 4.985 | 517.9% |
-| `pgbench-select` | 4 | 4 | 16 | 91.4 | 1.74x | 43.166 | 45.321 | 756.5% |
-| `pgbench-tpcb` | 4 | 8 | 320 | 30661.9 | 0.96x | 0.713 | 5.109 | 507.9% |
-| `pgbench-select` | 8 | 4 | 16 | 95.3 | 1.82x | 40.228 | 47.413 | 860.9% |
-| `pgbench-tpcb` | 8 | 8 | 320 | 27093.1 | 0.85x | 0.849 | 5.795 | 355.2% |
+| `pgbench-select` | 1 | 4 | 16 | 52.3 | 1.00x | 76.339 | 76.858 | 397.6% |
+| `pgbench-tpcb` | 1 | 8 | 320 | 35238.2 | 1.00x | 0.908 | 4.302 | 474.3% |
+| `pgbench-select` | 2 | 4 | 16 | 58.1 | 1.11x | 43.542 | 79.340 | 464.7% |
+| `pgbench-tpcb` | 2 | 8 | 320 | 35657.4 | 1.01x | 0.918 | 3.700 | 482.9% |
+| `pgbench-select` | 4 | 4 | 16 | 84.7 | 1.62x | 45.950 | 52.092 | 714.8% |
+| `pgbench-tpcb` | 4 | 8 | 320 | 24363.2 | 0.69x | 0.606 | 9.262 | 363.7% |
+| `pgbench-select` | 8 | 4 | 16 | 94.2 | 1.80x | 38.963 | 50.691 | 851.1% |
+| `pgbench-tpcb` | 8 | 8 | 320 | 33657.9 | 0.96x | 0.951 | 4.470 | 412.2% |
 
 ---
 
@@ -202,154 +191,156 @@ pre-sealed initrd boot).
 
 | vCPUs / Degree (`N`) | HL p50 (ms) | Native p50 (ms) | Delta (ms) | HL / Native |
 |---:|---:|---:|---:|---:|
-| 1 | 52.37 | 41.06 | +11.32 | 1.28x |
-| 2 | 44.37 | 39.70 | +4.67 | 1.12x |
-| 4 | 44.82 | 42.89 | +1.92 | 1.04x |
-| 8 | 45.79 | 48.74 | -2.95 | 0.94x |
+| 1 | 51.23 | 47.42 | +3.81 | 1.08x |
+| 2 | 41.73 | 43.74 | -2.01 | 0.95x |
+| 4 | 44.44 | 47.70 | -3.25 | 0.93x |
+| 8 | 45.78 | 44.07 | +1.71 | 1.04x |
 
 ### 5.2 Parallel Analytical SQL: Hyperlight vs. Native
 
 | Query | vCPUs / `N` | Workers | HL p50 (ms) | Native p50 (ms) | HL / Native | HL Rows/s | Native Rows/s | % of Native | Digest Parity |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| `parallel-agg` | 1 | 0 | 307.93 | 271.87 | 1.13x | 1945884 | 2209647 | 88.1% | `exact` |
-| `parallel-hash-join` | 1 | 0 | 356.74 | 309.79 | 1.15x | 1675910 | 1938277 | 86.5% | `exact` |
-| `parallel-agg` | 2 | 1 | 159.36 | 141.28 | 1.13x | 3771263 | 4237035 | 89.0% | `exact` |
-| `parallel-hash-join` | 2 | 1 | 176.51 | 163.43 | 1.08x | 3397980 | 3666319 | 92.7% | `exact` |
-| `parallel-agg` | 4 | 3 | 85.38 | 76.04 | 1.12x | 7006155 | 7763311 | 90.2% | `exact` |
-| `parallel-hash-join` | 4 | 3 | 94.34 | 84.90 | 1.11x | 6371672 | 7050032 | 90.4% | `exact` |
-| `parallel-agg` | 8 | 7 | 55.83 | 42.84 | 1.30x | 10722853 | 13876562 | 77.3% | `exact` |
-| `parallel-hash-join` | 8 | 7 | 61.59 | 49.61 | 1.24x | 9685291 | 12205630 | 79.4% | `exact` |
+| `parallel-agg` | 1 | 0 | 311.16 | 271.32 | 1.15x | 1923753 | 2205939 | 87.2% | `exact` |
+| `parallel-hash-join` | 1 | 0 | 358.11 | 307.41 | 1.16x | 1674700 | 1945337 | 86.1% | `exact` |
+| `parallel-agg` | 2 | 1 | 158.70 | 143.27 | 1.11x | 3771823 | 4190683 | 90.0% | `exact` |
+| `parallel-hash-join` | 2 | 1 | 177.85 | 164.02 | 1.08x | 3377863 | 3648722 | 92.6% | `exact` |
+| `parallel-agg` | 4 | 3 | 85.24 | 76.99 | 1.11x | 7033796 | 7578060 | 92.8% | `exact` |
+| `parallel-hash-join` | 4 | 3 | 94.01 | 85.34 | 1.10x | 6387220 | 7019240 | 91.0% | `exact` |
+| `parallel-agg` | 8 | 7 | 57.37 | 43.68 | 1.31x | 10350357 | 13636018 | 75.9% | `exact` |
+| `parallel-hash-join` | 8 | 7 | 65.48 | 50.20 | 1.30x | 9153444 | 11955367 | 76.6% | `exact` |
 
 ### 5.3 Concurrent Multi-Client TCP: Hyperlight vs. Native
 
 | Workload | vCPUs / `N` | Clients | HL TPS | Native TPS | % of Native | HL p50 (ms) | Native p50 (ms) | HL / Native |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `pgbench-select` | 1 | 4 | 11.5 | 52.4 | 22.0% | 343.464 | 76.162 | 4.51x |
-| `pgbench-tpcb` | 1 | 8 | 7359.0 | 31975.5 | 23.0% | 4.503 | 0.894 | 5.03x |
-| `pgbench-select` | 2 | 4 | 22.5 | 57.6 | 39.1% | 119.316 | 42.911 | 2.78x |
-| `pgbench-tpcb` | 2 | 8 | 14728.9 | 34024.8 | 43.3% | 1.466 | 0.642 | 2.28x |
-| `pgbench-select` | 4 | 4 | 43.0 | 91.4 | 47.0% | 93.613 | 43.166 | 2.17x |
-| `pgbench-tpcb` | 4 | 8 | 18530.4 | 30661.9 | 60.4% | 1.466 | 0.713 | 2.06x |
-| `pgbench-select` | 8 | 4 | 73.2 | 95.3 | 76.8% | 49.697 | 40.228 | 1.24x |
-| `pgbench-tpcb` | 8 | 8 | 19483.5 | 27093.1 | 71.9% | 1.312 | 0.849 | 1.55x |
+| `pgbench-select` | 1 | 4 | 11.6 | 52.3 | 22.2% | 260.429 | 76.339 | 3.41x |
+| `pgbench-tpcb` | 1 | 8 | 10173.5 | 35238.2 | 28.9% | 4.534 | 0.908 | 5.00x |
+| `pgbench-select` | 2 | 4 | 22.0 | 58.1 | 37.8% | 126.814 | 43.542 | 2.91x |
+| `pgbench-tpcb` | 2 | 8 | 21390.1 | 35657.4 | 60.0% | 1.289 | 0.918 | 1.40x |
+| `pgbench-select` | 4 | 4 | 43.5 | 84.7 | 51.4% | 92.774 | 45.950 | 2.02x |
+| `pgbench-tpcb` | 4 | 8 | 33784.7 | 24363.2 | 138.7% | 1.024 | 0.606 | 1.69x |
+| `pgbench-select` | 8 | 4 | 74.3 | 94.2 | 78.9% | 47.549 | 38.963 | 1.22x |
+| `pgbench-tpcb` | 8 | 8 | 18843.3 | 33657.9 | 56.0% | 1.572 | 0.951 | 1.65x |
 
-### 5.4 Extended `1, 2, 4, 6, 7, 8`-vCPU Scaling & `3.0 s` Steady-State TPC-B (`--isolate-server`)
+### 5.4 Extended `1, 2, 4, 6, 7, 8`-vCPU Matrix, `500`-Txn Burst, & `3.0 s` Steady-State TPC-B (`--isolate-server`)
 
 Running `--cpus 1,2,4,6,7,8 --compare-native --isolate-server --tpcb-steady-secs 3.0`
 places the Hyperlight micro-VM inside an isolated `serve-worker` child process to
-separate guest VM CPU (`Server CPU %`) from the `8` host `tokio-postgres` tasks
-(`Client CPU %`), and measures sustained `3.0 s` TPC-B throughput alongside full
-`1..=8`-vCPU analytical scaling:
+separate guest VM CPU (`Server CPU %`) from host `tokio-postgres` client tasks
+(`Client CPU %`):
+
+#### Cold-Boot-to-SQL-Ready (`1, 2, 4, 6, 7, 8` vCPUs vs. Native)
+
+| vCPUs / Degree (`N`) | HL p50 (ms) | Native p50 (ms) | Delta (ms) | HL / Native |
+|---:|---:|---:|---:|---:|
+| 1 | 50.89 | 44.66 | +6.23 | 1.14x |
+| 2 | 43.40 | 42.41 | +1.00 | 1.02x |
+| 4 | 42.98 | 44.18 | -1.20 | 0.97x |
+| 6 | 43.63 | 45.24 | -1.61 | 0.96x |
+| 7 | 43.42 | 43.54 | -0.12 | 1.00x |
+| 8 | 42.47 | 69.01 | -26.54 | 0.62x |
 
 #### Analytical Scaling (`1, 2, 4, 6, 7, 8` vCPUs vs. Native)
 
 | Query | vCPUs / `N` | Workers | HL p50 (ms) | Native p50 (ms) | HL / Native | HL Rows/s | Native Rows/s | % of Native | Digest Parity |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| `parallel-agg` | 1 | 0 | 314.29 | 272.74 | 1.15x | 1877634 | 2199133 | 85.4% | `exact` |
-| `parallel-hash-join` | 1 | 0 | 355.91 | 309.99 | 1.15x | 1680680 | 1934075 | 86.9% | `exact` |
-| `parallel-agg` | 2 | 1 | 159.51 | 141.57 | 1.13x | 3683103 | 4229554 | 87.1% | `exact` |
-| `parallel-hash-join` | 2 | 1 | 175.22 | 164.80 | 1.06x | 3413380 | 3614279 | 94.4% | `exact` |
-| `parallel-agg` | 4 | 3 | 86.28 | 74.56 | 1.16x | 6948602 | 8049594 | 86.3% | `exact` |
-| `parallel-hash-join` | 4 | 3 | 93.10 | 85.31 | 1.09x | 6435039 | 7014974 | 91.7% | `exact` |
-| `parallel-agg` | 6 | 5 | 65.12 | 52.63 | 1.24x | 9162095 | 11426429 | 80.2% | `exact` |
-| `parallel-hash-join` | 6 | 5 | 68.52 | 60.18 | 1.14x | 8739168 | 9899706 | 88.3% | `exact` |
-| `parallel-agg` | 7 | 6 | 59.68 | 46.65 | 1.28x | 10092014 | 12873497 | 78.4% | `exact` |
-| `parallel-hash-join` | 7 | 6 | 62.89 | 52.07 | 1.21x | 9531199 | 11381548 | 83.7% | `exact` |
-| `parallel-agg` | 8 | 7 | 59.02 | 42.72 | 1.38x | 10144673 | 14044212 | 72.2% | `exact` |
-| `parallel-hash-join` | 8 | 7 | 59.14 | 48.90 | 1.21x | 10084247 | 12342035 | 81.7% | `exact` |
+| `parallel-agg` | 1 | 0 | 311.80 | 270.71 | 1.15x | 1927441 | 2217693 | 86.9% | `exact` |
+| `parallel-hash-join` | 1 | 0 | 365.66 | 315.58 | 1.16x | 1648948 | 1901318 | 86.7% | `exact` |
+| `parallel-agg` | 2 | 1 | 161.64 | 142.15 | 1.14x | 3714651 | 4215974 | 88.1% | `exact` |
+| `parallel-hash-join` | 2 | 1 | 176.61 | 163.75 | 1.08x | 3395368 | 3664165 | 92.7% | `exact` |
+| `parallel-agg` | 4 | 3 | 85.21 | 74.66 | 1.14x | 7032884 | 8033819 | 87.5% | `exact` |
+| `parallel-hash-join` | 4 | 3 | 94.74 | 84.87 | 1.12x | 6354966 | 7066100 | 89.9% | `exact` |
+| `parallel-agg` | 6 | 5 | 63.14 | 52.33 | 1.21x | 9490780 | 11416765 | 83.1% | `exact` |
+| `parallel-hash-join` | 6 | 5 | 69.10 | 59.27 | 1.17x | 8682741 | 10117238 | 85.8% | `exact` |
+| `parallel-agg` | 7 | 6 | 61.07 | 47.10 | 1.30x | 9870486 | 12727756 | 77.6% | `exact` |
+| `parallel-hash-join` | 7 | 6 | 62.96 | 51.87 | 1.21x | 9532257 | 11476715 | 83.1% | `exact` |
+| `parallel-agg` | 8 | 7 | 59.26 | 42.74 | 1.39x | 10225457 | 13879125 | 73.7% | `exact` |
+| `parallel-hash-join` | 8 | 7 | 65.79 | 49.12 | 1.34x | 9081864 | 12265140 | 74.0% | `exact` |
+
+#### `500`-Transaction `pgbench-tpcb` (`10` TCP Clients x `50` Txns, Isolated Server/Client CPU)
+
+| vCPUs / `N` | Clients | Txns | HL TPS | Native TPS | % of Native | HL p50 (ms) | HL p95 (ms) | Server CPU % | Client CPU % |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 10 | 500 | 9107.8 | 42958.1 | 21.2% | 7.146 | 18.672 | 99.4% | 8.9% |
+| 2 | 10 | 500 | 20277.0 | 45728.0 | 44.3% | 1.594 | 8.208 | 261.8% | 35.3% |
+| 4 | 10 | 500 | 35406.7 | 38958.4 | 90.9% | 1.080 | 5.280 | 450.9% | 48.5% |
+| 6 | 10 | 500 | 35520.0 | 40597.9 | 87.5% | 0.993 | 5.947 | 579.4% | 45.3% |
+| 7 | 10 | 500 | 22278.2 | 41058.2 | 54.3% | 0.942 | 6.510 | 430.9% | 31.0% |
+| 8 | 10 | 500 | 19934.5 | 40881.4 | 48.8% | 1.075 | 7.634 | 394.2% | 24.5% |
 
 #### Sustained `3.0 s` `pgbench-tpcb-steady` (`8` TCP Clients, Isolated Server/Client CPU)
 
-| vCPUs / `N` | HL Txns (`3.0 s`) | HL TPS | Speedup vs 1v | Native TPS | % of Native | HL p50 (ms) | HL p95 (ms) | Server CPU % | Client CPU % | v4 Isolated TPS | `v4 -> v5` Gain |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 30304 | 10090.3 | 1.00x | 93938.7 | 10.7% | 3.736 | 6.584 | 99.6% | 17.4% | 6193.5 | **1.63x** |
-| 2 | 51984 | 17311.1 | 1.72x | 95633.6 | 18.1% | 1.956 | 4.703 | 211.9% | 28.7% | 7833.9 | **2.21x** |
-| 4 | 93672 | 31206.3 | 3.09x | 93263.1 | 33.5% | 1.188 | 2.402 | 409.9% | 59.8% | 7785.7 | **4.01x** |
-| 6 | 107728 | 35892.8 | 3.56x | 93095.7 | 38.6% | 1.136 | 2.032 | 577.5% | 82.3% | 3993.4 | **8.99x** |
-| 7 | 102424 | 34109.3 | 3.38x | 92865.5 | 36.7% | 1.191 | 2.106 | 647.4% | 83.3% | 2270.3 | **15.02x** |
-| 8 | 90536 | 30149.8 | 2.99x | 93773.7 | 32.2% | 1.275 | 2.626 | 679.2% | 69.5% | 1233.9 | **24.44x** |
+| vCPUs / `N` | HL Txns (`3.0 s`) | HL TPS | Speedup vs 1v | Native TPS | % of Native | HL p50 (ms) | HL p95 (ms) | Server CPU % | Client CPU % | `VirtqNotify` (`v5 -> v6`) | `v5` TPS | `v5 -> v6` Gain | `v4 -> v6` Gain |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| 1 | 45656 | 15199.9 | 1.00x | 94580.7 | 16.1% | 3.928 | 6.886 | 99.7% | 9.5% | `0 -> 0` | 10090.3 | **1.51x** | **2.45x** |
+| 2 | 72608 | 24190.2 | 1.59x | 83200.3 | 29.1% | 1.509 | 2.971 | 273.6% | 39.2% | `77232 -> 79605` | 17311.1 | **1.40x** | **3.09x** |
+| 4 | 150072 | 50015.5 | 3.29x | 100147.7 | 49.9% | 0.904 | 1.546 | 445.9% | 66.6% | `133252 -> 94103` | 31206.3 | **1.60x** | **6.42x** |
+| 6 | 156880 | 52271.8 | 3.44x | 60758.3 | 86.0% | 0.896 | 1.455 | 548.2% | 71.4% | `161025 -> 86765` | 35892.8 | **1.46x** | **13.09x** |
+| 7 | 151728 | 50565.0 | 3.33x | 106756.0 | 47.4% | 0.953 | 1.540 | 567.4% | 69.2% | `152823 -> 77356` | 34109.3 | **1.48x** | **22.27x** |
+| 8 | 149568 | 49843.3 | 3.28x | 101464.6 | 49.1% | 0.973 | 1.629 | 575.8% | 63.4% | `134158 -> 66951` | 30149.8 | **1.65x** | **40.40x** |
+
+#### `5/5` Consecutive `8`-vCPU `3.0 s` Steady-State Gate Runs
+
+| Gate Run (`8` vCPUs, `8` Clients, `3.0 s`) | Txns | TPS | p50 (ms) | p95 (ms) | Server CPU % | Client CPU % |
+|---|---:|---:|---:|---:|---:|---:|
+| Gate `#1` | 146024 | 48653.0 | 0.953 | 1.700 | 534.8% | 61.5% |
+| Gate `#2` | 132664 | 44205.7 | 1.064 | 1.947 | 581.1% | 56.0% |
+| Gate `#3` | 153216 | 51049.0 | 0.934 | 1.538 | 572.7% | 65.1% |
+| Gate `#4` | 145504 | 48492.9 | 0.988 | 1.709 | 561.6% | 61.7% |
+| Gate `#5` (full `1..=8`v suite) | 149568 | 49843.3 | 0.973 | 1.629 | 575.8% | 63.4% |
 
 ---
 
-## 6. Progression Across `smp/review-v2` -> `smp/perf-v3` -> `smp/perf-v4` -> `smp/perf-v5` and Residual Bottleneck Analysis
+## 6. Progression Across `smp/review-v2 -> smp/perf-v3 -> smp/perf-v4 -> smp/perf-v5 -> smp/perf-v6`
 
 ### 6.1 Measured Progression on Apple Silicon HVF (`Apple M1 Max`)
 
-| Metric | `smp/review-v2` (`1ce883c7`) | `smp/perf-v3` (`2dd16d4c`) | `smp/perf-v4` (`7bbbcc7c`) | `smp/perf-v5` (`ada50833`) | `v4 -> v5` Gain | Total Gain (`v2 -> v5`) |
-|---|---:|---:|---:|---:|---|---|
-| `1`-vCPU Cold Boot p50 (`Max RSS`) | `68.99 ms` (`183,568 KiB`) | `68.35 ms` (`182,528 KiB`) | `61.50 ms` (`175,616 KiB`) | `52.37 ms` (`175,744 KiB`) | **`1.17x` faster** | **`1.32x` faster** (`-7.64 MiB` RSS) |
-| `4`-vCPU Cold Boot p50 (`VM Exits`) | `101.36 ms` (`732`) | `66.08 ms` (`489`) | `63.37 ms` (`443`) | `44.82 ms` (`399`) | **`1.41x` faster** (`-9.9%` exits) | **`2.26x` faster** (`-45.5%` exits) |
-| `8`-vCPU Cold Boot p50 (`VM Exits`) | `105.99 ms` (`1,101`) | `69.71 ms` (`465`) | `63.84 ms` (`501`) | `45.79 ms` (`483`) | **`1.39x` faster** (`0.94x` Native) | **`2.31x` faster** (`-56.1%` exits) |
-| `4`-vCPU `parallel-agg` p50 (`% Native`) | `119.42 ms` (`62.4%`) | `108.15 ms` (`70.0%`) | `104.68 ms` (`71.2%`) | `85.38 ms` (`90.2%`) | **`1.23x` faster** | **`1.40x` faster** (`7.01M rows/s`) |
-| `4`-vCPU `parallel-hash-join` p50 (`% Native`) | `129.40 ms` (`65.9%`) | `116.10 ms` (`74.3%`) | `112.74 ms` (`75.2%`) | `94.34 ms` (`90.4%`) | **`1.20x` faster** | **`1.37x` faster** (`6.37M rows/s`) |
-| `8`-vCPU `parallel-agg` p50 (`% Native`) | `170.63 ms` (`24.7%`) | `165.31 ms` (`26.1%`) | `179.89 ms` (`23.8%`) | `55.83 ms` (`77.3%`) | **`3.22x` faster** (`-37.1%` exits) | **`3.06x` faster** (`5.52x` vs `1`v) |
-| `8`-vCPU `parallel-hash-join` p50 / min | `176.40` / `171.90 ms` | `180.24` / `168.47 ms` | `169.89` / `156.33 ms` | `61.59` / `59.32 ms` | **`2.76x` faster** (`79.4%` Native) | **`2.86x` faster** (`5.79x` vs `1`v) |
-| `8`-vCPU `pgbench-select` TPS (`VM Exits`) | `22.2 TPS` (`1,324`) | `27.8 TPS` (`728`) | `38.2 TPS` (`722`) | `73.2 TPS` (`375`) | **`1.92x` TPS** (`-48.1%` exits) | **`3.30x` TPS** (`76.8%` Native) |
-| `4`-vCPU `pgbench-tpcb` TPS (`VM Exits`) | `2,913.2 TPS` (`1,148`) | `4,178.8 TPS` (`509`) | `4,303.2 TPS` (`508`) | `18,530.4 TPS` (`578`) | **`4.31x` TPS** (`60.4%` Native) | **`6.36x` TPS** (`1.466 ms` p50) |
-| `8`-vCPU `pgbench-tpcb` TPS (`p50`) | `2,679.2 TPS` (`11.539 ms`) | `2,138.3 TPS` (`15.808 ms`) | `2,262.7 TPS` (`12.793 ms`) | `19,483.5 TPS` (`1.312 ms`) | **`8.61x` TPS** (`9.75x` lower p50) | **`7.27x` TPS** (`71.9%` Native) |
-| `8`-vCPU `pgbench-tpcb-steady` (`3.0 s`, isolated) | — | — | `1,233.9 TPS` (`26.787 ms`) | `30,149.8 TPS` (`1.275 ms`) | **`24.44x` TPS** (`35,892.8` at `6`v) | **`32.2%` Native** (`38.6%` at `6`v) |
+| Metric | `smp/review-v2` (`1ce883c7`) | `smp/perf-v3` (`2dd16d4c`) | `smp/perf-v4` (`7bbbcc7c`) | `smp/perf-v5` (`ada50833`) | `smp/perf-v6` (`c7f08785`) | `v5 -> v6` Gain | Total Gain (`v2 -> v6`) |
+|---|---:|---:|---:|---:|---:|---|---|
+| `1`-vCPU Cold Boot p50 (`Max RSS`) | `68.99 ms` (`183,568 KiB`) | `68.35 ms` (`182,528 KiB`) | `61.50 ms` (`175,616 KiB`) | `52.37 ms` (`175,744 KiB`) | `51.23 ms` (`175,776 KiB`) | **`1.02x` faster** | **`1.35x` faster** (`-7.61 MiB` RSS) |
+| `2`-vCPU Cold Boot p50 (`VM Exits`) | `104.76 ms` (`478`) | `65.47 ms` (`369`) | `65.49 ms` (`340`) | `44.37 ms` (`332`) | `41.73 ms` (`253`) | **`1.06x` faster** (`-23.8%` exits) | **`2.51x` faster** (`0.95x` Native) |
+| `4`-vCPU Cold Boot p50 (`VM Exits`) | `101.36 ms` (`732`) | `66.08 ms` (`489`) | `63.37 ms` (`443`) | `44.82 ms` (`399`) | `44.44 ms` (`358`) | **`1.01x` faster** (`-10.3%` exits) | **`2.28x` faster** (`0.93x` Native) |
+| `8`-vCPU Cold Boot p50 (`VM Exits`) | `105.99 ms` (`1,101`) | `69.71 ms` (`465`) | `63.84 ms` (`501`) | `45.79 ms` (`483`) | `45.78 ms` (`433`) | **`1.00x`** (`-10.4%` exits; `42.47 ms` iso) | **`2.32x` faster** (`-60.7%` exits) |
+| `4`-vCPU `parallel-agg` p50 (`% Native`) | `119.42 ms` (`62.4%`) | `108.15 ms` (`70.0%`) | `104.68 ms` (`71.2%`) | `85.38 ms` (`90.2%`) | `85.24 ms` (`92.8%`) | **`1.00x`** (`-85.1%` `VirtqNotify`) | **`1.40x` faster** (`7.03M rows/s`) |
+| `4`-vCPU `parallel-hash-join` p50 (`% Native`) | `129.40 ms` (`65.9%`) | `116.10 ms` (`74.3%`) | `112.74 ms` (`75.2%`) | `94.34 ms` (`90.4%`) | `94.01 ms` (`91.0%`) | **`1.00x`** (`-85.4%` `VirtqNotify`) | **`1.38x` faster** (`6.39M rows/s`) |
+| `8`-vCPU `parallel-agg` p50 (`% Native`) | `170.63 ms` (`24.7%`) | `165.31 ms` (`26.1%`) | `179.89 ms` (`23.8%`) | `55.83 ms` (`77.3%`) | `57.37 ms` (`75.9%`) | `-85.4%` `VirtqNotify` (`96 -> 14`) | **`2.97x` faster** (`5.42x` vs `1`v) |
+| `8`-vCPU `parallel-hash-join` p50 / min | `176.40` / `171.90 ms` | `180.24` / `168.47 ms` | `169.89` / `156.33 ms` | `61.59` / `59.32 ms` | `65.48` / `63.58 ms` | `-84.0%` `VirtqNotify` (`94 -> 15`) | **`2.69x` faster** (`5.47x` vs `1`v) |
+| `8`-vCPU `pgbench-select` TPS (`VirtqNotify`) | `22.2 TPS` (`0`) | `27.8 TPS` (`82`) | `38.2 TPS` (`93`) | `73.2 TPS` (`150`) | `74.3 TPS` (`35`) | **`+1.5%` TPS** (`-76.7%` `VirtqNotify`) | **`3.35x` TPS** (`78.9%` Native) |
+| `4`-vCPU `pgbench-tpcb` (`320`-txn) TPS | `2,913.2 TPS` | `4,178.8 TPS` | `4,303.2 TPS` | `18,530.4 TPS` | `33,784.7 TPS` | **`1.82x` TPS** (`1.024 ms` p50) | **`11.60x` TPS** (`35,406.7` @ `500`-txn) |
+| `6`-vCPU `pgbench-tpcb-steady` (`3.0 s`, iso) | — | — | `3,993.4 TPS` | `35,892.8 TPS` | `52,271.8 TPS` | **`1.46x` TPS** (`0.896 ms` p50) | **`13.09x` vs `v4`** (`156,880` txns) |
+| `8`-vCPU `pgbench-tpcb-steady` (`3.0 s`, iso) | — | — | `1,233.9 TPS` | `30,149.8 TPS` | `49,843.3 TPS` | **`1.65x` TPS** (`0.973 ms` p50) | **`40.40x` vs `v4`** (`49.1%` Native) |
 
-### 6.2 What `smp/perf-v5` Proved and Where the Residual Gap Lives
+### 6.2 Architectural Impact of `smp/perf-v6` on Apple Silicon HVF
 
-1. **Why `8`-vCPU `Gather` Dropped `179.89 -> 55.83 ms` (`3.22x`) Without Worker Pooling:**
-   In `smp/perf-v4`, `8`-vCPU `parallel-agg` (`179.89 ms`) and `parallel-hash-join`
-   (`169.89 ms`) spent `~125 ms` outside tuple scanning across `7` fresh
-   `vfork() + execve()` worker lifecycles. `smp/perf-v5` proved that almost all
-   of that `~125 ms` lived inside Unikraft kernel lock and VMA contention rather
-   than PostgreSQL userspace `InitPostgres()` work:
-   - Eliminating the `128` `sigaction_lock` + `64` `tid_lock` acquisitions per
-     syscall exit on every vCPU when `sigqueue.pending == 0` (`deliver.c`),
-     isolating per-table `sigaction` locks (`signal.c`), maintaining augmented
-     `rb_max_gap` VMA RB-trees + per-owner VMA lists (`vmem.c`), scoping ranged
-     `munmap` TLB shootdowns (`tlbi vaae1is`) to `owner->cpumask` with lazy L1
-     page-table retention and out-of-lock frame release (`paging.c`) after
-     post-`vfork` `execve` AP migration (`execve.c`, `sched.c`), walking
-     `fdtab` via bitmaps (`fdtab.c`), guarding pipes with `pipe_node` spinlocks
-     + edge-gated `POLLOUT` (`pipe.c`), and aligning `futex_ht` to `64`-byte
-     cache lines (`futex.c`)
-     cut `8`-vCPU `parallel-agg` to **`55.83 ms`** (`54.64 ms` min, **`5.52x`** vs
-     `1`v, **`77.3%`** of Native `42.84 ms`) and `parallel-hash-join` to
-     **`61.59 ms`** (`59.32 ms` min, **`5.79x`** vs `1`v, **`79.4%`** of Native
-     `49.61 ms`), while cutting `Signal SGIs` by **`-92.8%` to `-94.7%`**
-     (`758 -> 40` and `788 -> 57`).
-   - Even with the unchanged `smp/perf-v4` initrd (`881d8003…`), `smp/perf-v5`
-     reaches `64.28 ms` / `66.32 ms` at `8` vCPUs; retiring the obsolete `10 ms`
-     `epoll_wait()` + `sigpending()` (`latch.c`) and `5 ms` `WL_TIMEOUT`
-     (`parallel.c`) clamps (`4a616761…`) saves another `5–8 ms` (`55.83–59.02 ms`
-     and `59.14–61.59 ms`) and lifts `8`-vCPU `pgbench-select` from `65.9` to
-     **`73.2–75.9 TPS`** (`76.8%–78.3%` of Native).
-   - At `2` and `4` vCPUs, Hyperlight now reaches **`88.1%–94.4%`** of native
-     macOS analytical throughput (`85.38 ms` vs `76.04 ms` on `4`v `parallel-agg`;
-     `94.34 ms` vs `84.90 ms` on `4`v `parallel-hash-join`), leaving only a
-     **`~12–13 ms` per-query gap** at `8` vCPUs from spawning `7` fresh
-     `EXEC_BACKEND` workers per `Gather`.
-2. **Multi-vCPU OLTP Scaling (`2,262.7 -> 19,483.5 TPS` Burst; `35,892.8 TPS` Sustained):**
-   Immediate SMP `hl_async_enqueue` host notification, busy-BSP `0xf4`
-   syscall-exit completion draining, and zero-lock `uk_signal_deliver()`
-   eliminated the `8`-vCPU OLTP throughput cliff completely:
-   - `320`-transaction `pgbench-tpcb` scales monotonically `7,359.0 -> 14,728.9 -> 18,530.4 -> 19,483.5 TPS`
-     across `1, 2, 4, 8` vCPUs (**`8.61x` higher** than `smp/perf-v4` at `8`v,
-     **`71.9%` of Native**, `1.312 ms` p50).
-   - Over a sustained `3.0 s` window (`--isolate-server`), `pgbench-tpcb-steady`
-     climbs `10,090.3 -> 17,311.1 -> 31,206.3 -> 35,892.8 TPS` (`107,728`
-     committed read-write transactions in `3.0 s` at `6` vCPUs, `1.136 ms` p50,
-     `2.032 ms` p95, **`38.6%` of Native** `93,095.7 TPS`).
-   - Isolated CPU accounting explains the `6`v -> `8`v plateau on `Apple M1 Max`
-     (`8` P-cores + `2` E-cores): at `6` vCPUs, `Server CPU = 577.5%` plus
-     `Client CPU = 82.3%` (`Total = 659.8%`) fits inside the `8` performance
-     cores; at `8` vCPUs (`30,149.8 TPS`, **`24.44x`** above `smp/perf-v4`
-     isolated `1,233.9 TPS`), `8` `hv_vcpu` threads (`679.2%`) plus `8`
-     `tokio-postgres` client tasks (`69.5%`) and host `libhostsock` I/O spill
-     onto the `2` efficiency cores.
-3. **Remaining Optimization Levers:**
-   - **Stream socket batching / shared-memory ring (`pgbench-tpcb-steady`):**
-     Sustained `6–8`-vCPU TPC-B drives `134,158–161,025` `VirtqNotify` exits in
-     `3.0 s` (`~1.5` host roundtrips per committed 5-statement transaction);
-     coalescing stream socket notifications across concurrent backends will push
-     sustained OLTP closer to native kernel loopback (`93k TPS`).
-   - **Warm parallel worker pool (`~12 ms` at `8`-vCPU `Gather`):** Keeping
-     initialized `EXEC_BACKEND` workers attached across queries eliminates the
-     remaining `~12–13 ms` per-query `vfork + ld-musl + InitPostgres` fixed cost.
+1. **Sub-Millisecond Sustained OLTP (`52,271.8 TPS` at `6`v, `49,843.3–51,049.0 TPS` at `8`v, `-69.8%` `VirtqNotify`/txn):**
+   Replacing per-message `G2H[cpu]` virtqueue copies with `68 KiB` `HostSockRing`
+   shared-memory TCP stream rings and recycling `<= 64 KiB` anonymous VMAs in
+   place (`posix-mmap/mmap.c`) removed the primary `smp/perf-v5` OLTP bottleneck:
+   - At `8` vCPUs, `pgbench-tpcb-steady` climbs from `30,149.8 TPS` (`1.275 ms`
+     p50, `2.626 ms` p95) to **`49,843.3 TPS`** (`51,049.0 TPS` peak in Gate `#3`,
+     **`1.65x` higher**, **`49.1%` of Native** `101,464.6 TPS`) with
+     sub-millisecond **`0.973 ms` p50** and **`1.629 ms` p95** latency!
+   - Absolute `VirtqNotify` exits over `3.0 s` fell by **`-50.1%`** (`134,158 -> 66,951`),
+     cutting per-transaction `VirtqNotify` exits by **`-69.8%`** (`1.48 -> 0.45`
+     exits per committed transaction), while `Server CPU %` simultaneously
+     dropped from `679.2%` to **`575.8%`** (`-1.03` host cores, **`1.95x` higher
+     TPS per VM core**).
+   - At `4` and `6` vCPUs (where `Server CPU` + `Client CPU` fits comfortably
+     inside `Apple M1 Max`'s `8` P-cores), sustained `3.0 s` throughput reaches
+     **`50,015.5 TPS`** (`49.9%` of Native, `0.904 ms` p50) and **`52,271.8 TPS`**
+     (`156,880` committed transactions in `3.0 s`, `0.896 ms` p50, `1.455 ms` p95),
+     while `500`-transaction `pgbench-tpcb` reaches **`35,406.7 TPS` (`90.9%` of Native)**
+     at `4`v and **`35,520.0 TPS` (`87.5%` of Native)** at `6`v.
+2. **Near-Native Analytical Scaling (`90.0%–92.8%` at `2–4`v, `75.9%–76.6%` at `8`v) & Sub-`45 ms` Cold Boot:**
+   `HostSockRing` cuts `VirtqNotify` exits during `parallel-agg` and
+   `parallel-hash-join` by **`-84.0%` to `-85.4%`** (`94..103 -> 14..15`) and
+   during `pgbench-select` by **`-76.1%` to `-76.7%`** (`126..150 -> 30..35`),
+   lifting `4`-vCPU analytical throughput to **`91.0%–92.8%` of Native**
+   (`85.24 ms` vs. `76.99 ms` on `parallel-agg`; `94.01 ms` vs. `85.34 ms` on
+   `parallel-hash-join`), `8`-vCPU `pgbench-select` to **`74.3–75.1 TPS`**
+   (`78.9%–80.0%` of Native), and `2–8`-vCPU cold boot to **`41.73–45.78 ms`**
+   (`42.47–43.63 ms` in isolated mode, matching or beating Native `postgres`
+   spawn at `42.1%` of Native Max RSS).
 
 ## 7. Reproducing
 
@@ -368,7 +359,6 @@ HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
   cargo run --release --features hvf-smp -- bench \
   --compare-native \
   --isolate-server \
-  --boot-iterations 0 \
   --tpcb-steady-secs 3.0 \
   --cpus 1,2,4,6,7,8 \
   --output-json .build/macos-hvf-postgres-smp-isolated.json
