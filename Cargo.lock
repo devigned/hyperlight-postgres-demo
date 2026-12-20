@@ -763,7 +763,7 @@ dependencies = [
 [[package]]
 name = "hyperlight-common"
 version = "0.20.0"
-source = "git+https://github.com/devigned/hyperlight.git?rev=81788c964ad1cf6c536443e4ef53c30595775015#81788c964ad1cf6c536443e4ef53c30595775015"
+source = "git+https://github.com/devigned/hyperlight.git?rev=b278174ddeb97ea83becc3b7becf66a56c80e153#b278174ddeb97ea83becc3b7becf66a56c80e153"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -783,7 +783,7 @@ dependencies = [
 [[package]]
 name = "hyperlight-host"
 version = "0.20.0"
-source = "git+https://github.com/devigned/hyperlight.git?rev=81788c964ad1cf6c536443e4ef53c30595775015#81788c964ad1cf6c536443e4ef53c30595775015"
+source = "git+https://github.com/devigned/hyperlight.git?rev=b278174ddeb97ea83becc3b7becf66a56c80e153#b278174ddeb97ea83becc3b7becf66a56c80e153"
 dependencies = [
  "anyhow",
  "bindgen",
@@ -845,8 +845,8 @@ dependencies = [
 
 [[package]]
 name = "hyperlight-unikraft"
-version = "0.22.0"
-source = "git+https://github.com/devigned/hyperlight-unikraft.git?rev=acd9b2937207728e9e1d2edc87748a4e7b67dd00#acd9b2937207728e9e1d2edc87748a4e7b67dd00"
+version = "0.22.1"
+source = "git+https://github.com/devigned/hyperlight-unikraft.git?rev=df4029f7fc1a5b82e71cc50170c0f9ab00b51e48#df4029f7fc1a5b82e71cc50170c0f9ab00b51e48"
 dependencies = [
  "anyhow",
  "cap-fs-ext",
@@ -1101,9 +1101,9 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "metrics"
-version = "0.24.6"
+version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89550ee9f79e88fef3119de263694973a8adb26c21d75322164fb8c493039fe2"
+checksum = "eb1b882a87a42420c952fbb7173ff4fa5d380b51eb26c95bf77435811201db7a"
 dependencies = [
  "portable-atomic",
  "rapidhash",
