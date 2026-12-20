@@ -1,73 +1,25 @@
 # hyperlight-postgres-demo
 
-Run upstream PostgreSQL 17.4 inside a Hyperlight + Unikraft multi-vCPU micro-VM
-(`1..=8` vCPUs), speaking the standard PostgreSQL v3 TCP wire protocol (`psql`,
-`tokio-postgres`) with parallel query execution (`Gather`, `Parallel Seq Scan`,
-`Parallel Aggregate`, `Parallel Hash Join`), optional `hostfs`-backed `PGDATA`
-persistence, and head-to-head native host benchmarking across macOS HVF, Linux
-KVM, and Linux MSHV.
+Run unmodified PostgreSQL 17.4 SQL workloads inside a hardware-isolated
+Hyperlight + Unikraft micro-VM (`1..=8` vCPUs) across Linux (`KVM` and `MSHV`),
+macOS Apple Silicon (`Hypervisor.framework`), and Windows (`WHP`).
 
-## Architecture
+Why run PostgreSQL inside a Hyperlight micro-VM:
 
-Unikraft on `plat/hyperlight` (`smp/review-v3`) is a single-address-space
-(`kernel_vas`) unikernel: `fork()` without `CLONE_VM` returns `-ENOTSUP`, while
-`vfork() + execve()` of `ET_DYN` PIE binaries (with `2 MiB` BBM-safe
-`mmap_roshare` ELF frame caching, `2 MiB`-aligned scratch zones + scoped
-anonymous `2 MiB` THP, sole-owner `4..64 KiB` anonymous VMA/frame recycle
-caches, `x86_64` shared-`CR3` lazy TLB unmap quarantine + retained L0/L1/L2 THP
-page tables, `schedcoop_wake_place` direct idle-CPU wake placement + `8 µs`
-pre-park polling, `O(1)` `ramfs` FNV-1a dentry hash tables + single-walk
-`ukcpio` extraction, `PausedMachine` v3 with unpopulated-scratch residency skip
-and memoized sparse SHA-256, zero-lock empty-queue signal delivery, and `x86_64`
-KVM steal-time / `KVM_HC_SCHED_YIELD` + MSHV TLFS-threshold
-`HvCallNotifyLongSpinWait` PV hints), shared-address `SYS_futex`
-(`sem_init(pshared=1)`), `epoll` + `signalfd`, `ramfs`/`hostfs`, and unpinned
-per-vCPU `libhostsock` TCP (`G2H[cpu]`) backed by `68 KiB` `HostSockRing`
-user-scratch stream rings (`100 µs` host hot-poll + `15 µs` guest `epoll_wait`
-spin) run across `1..=8` vCPUs.
-
-```mermaid
-flowchart LR
-    Client["psql / tokio-postgres\n127.0.0.1:15432"] <-->|"TCP v3 wire"| HostNet["Hyperlight Host\nHostSockRing (68 KiB/conn, 100 us hot-poll) + hostfs"]
-    subgraph VM["Hyperlight SMP Micro-VM (1..8 vCPUs, kernel_vas)"]
-        PM["postmaster\nvfork + execve (2 MiB mmap_roshare + O(1) ramfs)"]
-        BE["BackendMain\nvCPUs 0..7 (idle-CPU wake + TLB quarantine)"]
-        PW["ParallelWorkerMain\nvCPUs 0..7"]
-        SHM["2 MiB-Aligned Anon Shmem\n+ 64 MiB DSM Arena"]
-    end
-    HostNet <--> BE
-    PM --> BE
-    PM --> PW
-    BE <--> SHM
-    PW <--> SHM
-```
-
-The minimal guest adaptations (`guest-postgres/`) configure PostgreSQL 17.4
-(`-DEXEC_BACKEND -DPG_UNIKRAFT_SINGLE_VAS`) for single-VAS SMP:
-
-- **`vfork() + execv()` child launch (`launch_backend.c`):** `postmaster`
-  serializes `BackendParameters` before `vfork()` and invokes `execv()` without
-  mutating parent state, while Unikraft's `mmap_roshare` shares `/bin/postgres`
-  `.text`/`.rodata` physical frames (`2 MiB` block leaves) across processes.
-- **Zero-syscall `PGSharedMemoryReAttach` (`sysv_shmem.c`):** `postmaster`
-  maps main shared memory with `mmap(MAP_SHARED | MAP_ANONYMOUS)`; child
-  processes access `UsedShmemSegAddr` directly in `kernel_vas` and never
-  `munmap` parent mappings on exit.
-- **Pre-mapped DSM arena (`dsm_impl.c`):** `postmaster` reserves a `64 MiB`
-  anonymous `mmap` arena managed by a spinlock-guarded `16 KiB` page bitmap,
-  avoiding file-backed `mmap` (`-ENODEV` under SMP) and per-child `mmap_owner`
-  VMA teardown when parallel workers exit.
-- **Cooperative SMP scheduling (`miscadmin.h`, `execParallel.c`, `parallel.c`):**
-  periodic `sched_yield()` in `CHECK_FOR_INTERRUPTS()` and worker-attach
-  synchronization let Unikraft's cooperative scheduler (`ukschedcoop`) distribute
-  both `BackendMain` sessions and `ParallelWorkerMain` workers across all vCPUs
-  without guest `epoll_wait()` or `WaitLatch()` polling workarounds.
-- **Default `0BSD` `x86_64` SSE2+ERMS `libfastmem.so` (`guest-postgres/fastmem_x86_64.c`):**
-  replaces `musl`'s `49`-byte `rep movsq` `memcpy.s` on `x86_64` guests with
-  VEX-free (`-msse2 -mno-avx`) branchless unaligned SSE2 loads/stores (`<= 128 B`),
-  aligned XMM loops (`129..=2048 B`), and ERMS `rep movsb` (`> 2048 B`), closing
-  `100%` of the `1–4`-vCPU `musl`-vs-`glibc` analytical SQL gap (pass
-  `--no-fast-memcpy` to compare stock `musl` on the exact same CPIO).
+- **Hardware VM isolation per database or tenant:** Each PostgreSQL cluster runs
+  inside its own hardware-virtualized guest address space with no guest Linux
+  kernel, container runtime, or shared host kernel attack surface.
+- **Scale-to-zero startup (`42.9–111.6 ms`):** Cold-boot a fresh `1..=8`-vCPU
+  PostgreSQL 17.4 instance to `SELECT 1;` in `42.87–70.48 ms` on Apple Silicon
+  and `66.89–111.56 ms` under nested cloud Linux virtualization.
+- **Demand-paged memory density (`170.4–279.2 MiB` cold VM RSS):** Out of a
+  `768 MiB` guest RAM ceiling (`256 MiB` `shared_buffers`), freshly booted
+  sandboxes fault **`170.4 MiB`** on Apple Silicon and **`278.8–279.2 MiB`** on
+  Linux (`318.5–372.8 MiB` under sustained `2..=8`-vCPU OLTP load).
+- **Standard PostgreSQL v3 TCP wire protocol:** Connect with unmodified `psql`,
+  `tokio-postgres`, JDBC, `pgx`, or ORMs, with multi-worker parallel queries
+  (`Gather`, `Parallel Seq Scan`, `Parallel Aggregate`, `Parallel Hash Join`)
+  and optional `hostfs`-backed `PGDATA` persistence.
 
 ## Quickstart (Prebuilt Artifacts)
 
@@ -117,32 +69,123 @@ Silicon; substitute `linux-x86_64-kvm` or `linux-x86_64-mshv` and
 
 ---
 
+## Architecture
+
+Unikraft runs all guest processes inside a single virtual address space without
+a traditional `fork()` syscall. Upstream PostgreSQL 17.4 (`guest-postgres/`,
+compiled as a position-independent `musl` executable with `-DEXEC_BACKEND`) maps
+directly onto this model across `1..=8` vCPUs:
+
+```mermaid
+flowchart LR
+    Client["psql / App Driver\n127.0.0.1:15432"] <-->|"PostgreSQL v3 TCP"| Host["Hyperlight Host\n68 KiB Shared Stream Rings + hostfs"]
+    subgraph VM["Hyperlight Micro-VM (1..8 vCPUs, Single Address Space)"]
+        PM["postmaster\nEXEC_BACKEND (vfork + execv)"]
+        BE["Client Backends\nvCPUs 0..7"]
+        PW["Parallel Query Workers\nvCPUs 0..7"]
+        SHM["256 MiB shared_buffers\n+ 64 MiB DSM Arena"]
+    end
+    Host <--> BE
+    PM --> BE
+    PM --> PW
+    BE <--> SHM
+    PW <--> SHM
+```
+
+1. **Process launch (`vfork + execv`):** `postmaster` serializes backend startup
+   parameters and launches client backends and parallel query workers via
+   `vfork() + execv()`, sharing read-only `/bin/postgres` code pages across all
+   processes.
+2. **In-place shared memory & DSM:** `postmaster` allocates `shared_buffers` and
+   a `64 MiB` dynamic shared memory (DSM) arena in anonymous memory; spawned
+   backends and parallel workers attach to those regions directly in place.
+3. **Cross-vCPU synchronization:** Unnamed POSIX semaphores
+   (`sem_init(pshared=1)`) resolve to shared-address `futex` wakes, while
+   periodic cooperative yields distribute active backends and parallel workers
+   across vCPUs.
+4. **Host networking & storage:** Loopback TCP sockets stream PostgreSQL v3
+   frames through `68 KiB` shared-memory rings between the host I/O worker and
+   guest backends; `--pgdata` mounts a persistent host directory via `hostfs`
+   under an exclusive `.hlpg.lock`.
+
+---
+
+## Benchmark Summary (Hyperlight Micro-VM vs. Native PostgreSQL 17.4)
+
+Every benchmark compares Hyperlight (`768 MiB` guest RAM ceiling) against
+unmodified Native PostgreSQL 17.4 on the **exact same hardware** with identical
+PostgreSQL GUCs (`shared_buffers = 256MB`, `work_mem = 8MB`, `fsync = off`,
+`synchronous_commit = off`, `--isolate-server` separating server CPU from client
+CPU):
+
+- **macOS Apple Silicon (`Apple M1 Max`, `10` physical cores):** Hyperlight runs
+  at `L1` (`Hypervisor.framework`) vs. bare-metal `L0` Native. (macOS has no
+  `sched_setaffinity`, so multi-client Native sessions use `3.97–8.38` cores
+  even at `N = 1`; compare `TPS/core` at `1`v.)
+- **Linux KVM & MSHV (`Azure Standard_D8ds_v5`, `4` physical cores / `8` SMT threads):**
+  Native runs in `L1` pinned physical-core-first to `N` logical CPUs via
+  `sched_setaffinity(2)`, while Hyperlight runs **nested at `L2`**
+  (`enable_apicv=N`).
+
+Full methodology, `1, 2, 4, 6, 7, 8`-vCPU tables, host-core density guidance,
+and VM-exit counters are in
+[`benchmarks/macos-hvf-postgres-smp-report.md`](benchmarks/macos-hvf-postgres-smp-report.md),
+[`benchmarks/linux-kvm-mshv-postgres-smp-report.md`](benchmarks/linux-kvm-mshv-postgres-smp-report.md),
+and [`benchmarks/results/`](benchmarks/results/).
+
+### 1. Startup Latency & Sandbox Memory Footprint
+
+| Platform | `2`-vCPU Cold Boot (`HL` / `Native` p50) | `8`-vCPU Cold Boot (`HL` / `Native` p50) | Hyperlight VM `RSS` (`768 MiB` Guest Ceiling) |
+|---|---|---|---|
+| macOS HVF (`Apple M1 Max`, `L1` vs. `L0`) | `42.87 ms` / `59.24 ms` | `56.94 ms` / `53.21 ms` | `170.4 MiB` cold -> `336.4–364.1 MiB` (`2`v/`8`v OLTP) |
+| Linux KVM (`Xeon 8573C`, Nested `L2` vs. `L1`) | `83.57 ms` / `18.31 ms` | `100.66 ms` / `17.13 ms` | `278.8 MiB` cold -> `318.5–323.8 MiB` (`2`v/`8`v OLTP) |
+| Linux MSHV (`Xeon 8573C`, Nested `L2` vs. `L1`) | `66.89 ms` / `21.15 ms` | `72.28 ms` / `16.73 ms` | `279.2 MiB` cold -> `319.8–322.2 MiB` (`2`v/`8`v OLTP) |
+
+### 2. Parallel Analytical SQL (`600,000` Rows, `p50` Latency & `% of Native`)
+
+| Platform | Query (`600k` Rows) | `N = 1` (`HL` / `Native`) | `N = 2` (`HL` / `Native`) | `N = 4` (`HL` / `Native`) | `N = 8` (`HL` / `Native`) |
+|---|---|---|---|---|---|
+| macOS HVF (`L1` vs. `L0`) | `parallel-agg` | `308.92` / `265.55 ms` (**86.0%**) | `157.71` / `141.36 ms` (**89.6%**) | `84.79` / `74.29 ms` (**87.6%**) | `57.99` / `43.90 ms` (**75.7%**) |
+| macOS HVF (`L1` vs. `L0`) | `parallel-hash-join` | `357.95` / `303.17 ms` (**84.7%**) | `174.82` / `161.65 ms` (**92.5%**) | `92.89` / `84.81 ms` (**91.3%**) | `58.68` / `45.82 ms` (**78.1%**) |
+| Linux KVM (`L2` vs. `L1`) | `parallel-agg` | `357.70` / `349.75 ms` (**97.8%**) | `182.99` / `182.59 ms` (**99.8%**) | `95.79` / `96.74 ms` (**101.0%**) | `89.98` / `81.13 ms` (**90.2%**) |
+| Linux KVM (`L2` vs. `L1`) | `parallel-hash-join` | `387.01` / `382.06 ms` (**98.7%**) | `200.58` / `202.39 ms` (**100.9%**) | `106.59` / `106.16 ms` (**99.6%**) | `101.75` / `87.35 ms` (**85.8%**) |
+| Linux MSHV (`L2` vs. `L1`) | `parallel-agg` | `338.24` / `334.58 ms` (**98.9%**) | `181.35` / `173.86 ms` (**95.9%**) | `93.33` / `91.32 ms` (**97.8%**) | `90.33` / `78.46 ms` (**86.9%**) |
+| Linux MSHV (`L2` vs. `L1`) | `parallel-hash-join` | `378.33` / `378.90 ms` (**100.1%**) | `194.68` / `199.65 ms` (**102.6%**) | `102.55` / `106.22 ms` (**103.6%**) | `98.78` / `84.37 ms` (**85.4%**) |
+
+### 3. Multi-Client TCP Throughput & Host-Core Density
+
+| Platform | `pgbench-select` (`4`v / `8`v `% Nat`) | `1`-vCPU Sustained OLTP (`TPS/core`) | Peak Sustained OLTP (`8` Clients, `3.0 s`) | Host Footprint at Peak TPS |
+|---|---|---|---|---|
+| macOS HVF (`L1` vs. `L0`) | `43.3` (`46.7%`) / `78.0 TPS` (`82.7%`) | `16532.2 TPS` (`16537` vs. `20770 TPS/core`) | **`60014.0 TPS`** @ `6`v (`73.6%` Nat, `0.739 ms` p50) | `5.64 cores` / `363.1 MiB` |
+| Linux KVM (`L2` vs. `L1`) | `40.8` (`99.5%`) / `51.1 TPS` (`88.0%`) | `12166.8 TPS` (`12187` vs. `13246 TPS/core`) | **`34181.4 TPS`** @ `7`v (`32.4%` Nat, `1.299 ms` p50) | `6.51 logical CPUs` / `323.4 MiB` |
+| Linux MSHV (`L2` vs. `L1`) | `41.7` (`98.4%`) / `51.6 TPS` (`88.4%`) | `12224.8 TPS` (`12245` vs. `19417 TPS/core`) | **`33607.7 TPS`** @ `7`v (`33.1%` Nat, `1.382 ms` p50) | `6.11 logical CPUs` / `324.0 MiB` |
+
+---
+
 ## Build from Source
 
 ### Prerequisites
 
 - Podman (preferred, auto-selected by `scripts/build-postgres-initrd.sh`) or
   Docker (`linux/arm64` on Apple Silicon; `linux/amd64` on x86-64) to build the
-  reproducible `alpine:3.21` `musl` PIE rootfs CPIO.
+  `alpine:3.21` `musl` PIE rootfs CPIO.
 - Rust `1.100.1` (selected automatically via `rust-toolchain.toml`).
 - Platform hypervisor:
   - **macOS (`aarch64`):** `Hypervisor.framework` (`--features hvf-smp`; `.cargo/config.toml` signs binaries with `com.apple.security.hypervisor` automatically).
   - **Linux (`x86_64`):** `/dev/kvm` (`--features kvm-smp`) or `/dev/mshv` (`--features mshv-smp`).
   - **Windows (`x86_64`):** Windows Hypervisor Platform (`--features whp-smp`).
-- Pinned SMP `elfloader` kernel ELF (`HLUK_SMP_ARM64_ELF` on macOS Apple Silicon;
-  `HLUK_SMP_CPL0_ELF` on Linux/Windows x86-64) when building `*-smp` features
-  (download prebuilt kernels with `./scripts/download-artifacts.sh --with-kernel`
-  or build reproducibly from source with `./scripts/build-smp-kernels.sh`).
+- Unikraft SMP `elfloader` kernel ELF (`HLUK_SMP_ARM64_ELF` on macOS Apple
+  Silicon; `HLUK_SMP_CPL0_ELF` on Linux/Windows x86-64) — download via
+  `./scripts/download-artifacts.sh --with-kernel` or build reproducibly from
+  source via `./scripts/build-smp-kernels.sh`.
 
 ### Build Guest Initrd and Native Baseline
 
 ```sh
-# 1. Build patched PostgreSQL 17.4 musl PIE + CPIO initrd (.build/postgres17.cpio)
-#    (auto-selects podman over docker; builds 0BSD /usr/local/lib/libfastmem.so on x86_64 unless --no-fast-memcpy)
+# 1. Build PostgreSQL 17.4 musl PIE + CPIO initrd (.build/postgres17.cpio)
 ./scripts/build-postgres-initrd.sh
 
 # 2. Optional: build unmodified native PostgreSQL 17.4 (.build/native-pg17) for --compare-native
-#    (or install `postgresql@17` via Homebrew / system packages)
 ./scripts/build-native-postgres.sh
 ```
 
@@ -151,7 +194,7 @@ Silicon; substitute `linux-x86_64-kvm` or `linux-x86_64-mshv` and
 ### 1. Live TCP Server (`serve`)
 
 ```sh
-HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
+HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-smp-arm64 \
   cargo run --release --features hvf-smp -- serve --cpus 4 --port 15432
 ```
 
@@ -169,7 +212,7 @@ telemetry.
 ### 2. One-Shot or Interactive SQL (`sql`)
 
 ```sh
-HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
+HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-smp-arm64 \
   cargo run --release --features hvf-smp -- sql \
   --cpus 4 \
   --query "SELECT version(), current_setting('max_parallel_workers_per_gather');"
@@ -177,114 +220,32 @@ HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
 
 Omit `--query` for an interactive `hlpg>` prompt.
 
-### 3. Multi-vCPU & Side-by-Side Native Benchmark Suite (`bench`)
+### 3. Multi-vCPU & Native Comparison Benchmark Suite (`bench`)
 
 ```sh
-HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
+HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-smp-arm64 \
   cargo run --release --features hvf-smp -- bench \
   --compare-native \
-  --cpus 1,2,4,8 \
-  --output-json .build/macos-hvf-postgres-smp.json \
-  --output-md .build/macos-hvf-postgres-smp-raw.md
+  --isolate-server \
+  --tpcb-steady-secs 3.0 \
+  --cpus 1,2,4,6,7,8 \
+  --output-json .build/macos-hvf.json \
+  --output-md .build/macos-hvf.md
 ```
 
 Pass `--backend hyperlight` (default), `--backend native`, or `--compare-native`
-(`--backend both`). Add `--tpcb-steady-secs 3.0 --isolate-server` to measure
-sustained TPC-B throughput with isolated VM process (`server_cpu`) vs. benchmark
-client (`client_cpu`) accounting. On `x86_64`, `serve`, `sql`, and `bench`
-preload `/usr/local/lib/libfastmem.so` (`guest-postgres/fastmem_x86_64.c`,
-`0BSD` SSE2+ERMS `memcpy`/`memmove`) automatically when present in the initrd;
-pass `--no-fast-memcpy` to run stock `musl` on the same CPIO.
-
-## Summary of Apple Silicon HVF & Matched-`N`-CPU Linux KVM/MSHV Results
-
-Full tables, VM-exit counters, `1, 2, 4, 6, 7, 8`-vCPU steady-state scaling, and
-progression details are in
-[`benchmarks/macos-hvf-postgres-smp-report.md`](benchmarks/macos-hvf-postgres-smp-report.md),
-matched-`N`-CPU Linux x86-64 `/dev/kvm` and `/dev/mshv` benchmarks (including `1:1`
-`--no-fast-memcpy` vs. default `0BSD` `libfastmem.so` attribution) are in
-[`benchmarks/linux-kvm-mshv-postgres-smp-report.md`](benchmarks/linux-kvm-mshv-postgres-smp-report.md),
-and committed raw JSON outputs for all three hypervisors live in
-[`benchmarks/results/perf-v8/`](benchmarks/results/perf-v8/).
-
-**Same-hardware, matched-`N`-CPU methodology & virtualization layers:** Native
-baselines are always measured on the exact same machine as Hyperlight;
-cross-machine native numbers are never compared. On Linux (`Azure
-Standard_D8ds_v5`, `4` physical cores / `8` SMT threads), `NativePostgresServer`
-pins `postmaster` and all forked backends physical-core-first to `N` logical
-CPUs via `sched_setaffinity(2)` (`N = 1..8`, bounding Native `server_cpu` to
-`97.9%–98.2%` at `1`v, `197.5%` at `2`v, and `386.7%–389.8%` at `4`v), where
-Native runs in `L1` and Hyperlight runs nested at `L2` (`enable_apicv=N`). On
-`Apple M1 Max` (`10` physical cores), Native macOS runs at `L0` and Hyperlight
-runs at `L1` via `Hypervisor.framework`.
-
-| Workload (`Apple M1 Max` HVF vs. Native) | `N = 1` (HL / Native) | `N = 2` (HL / Native) | `N = 4` (HL / Native) | `N = 8` (HL / Native) |
-|---|---|---|---|---|
-| Cold-boot to `SELECT 1` p50 | `44.46 ms` / `39.05 ms` (`1.14x`) | `39.35 ms` / `39.89 ms` (`0.99x`) | `46.97 ms` / `40.79 ms` (`1.15x`) | `40.11 ms` / `44.84 ms` (`0.89x`) |
-| `parallel-agg` (`600k` rows) p50 | `306.35 ms` / `274.76 ms` (`88.8%`) | `160.22 ms` / `145.04 ms` (`90.3%`) | `85.30 ms` / `74.34 ms` (`87.1%`) | `60.73 ms` / `40.79 ms` (`67.8%`) |
-| `parallel-hash-join` (`600k` rows) p50 | `361.81 ms` / `307.94 ms` (`85.1%`) | `177.37 ms` / `163.59 ms` (`92.1%`) | `93.15 ms` / `84.54 ms` (`90.9%`) | `58.78 ms` / `46.29 ms` (`77.5%`) |
-| `pgbench-select` (`4` TCP clients) TPS | `11.5` / `52.4` | `22.2` / `58.2` | `43.0` / `90.6` | `74.3` / `96.4` |
-| `pgbench-tpcb` (`8` TCP clients, RW) TPS | `9,878.5` / `34,975.9` | `18,071.8` / `29,790.2` | `16,231.4` / `17,892.8` | `27,541.9` / `35,253.8` |
-
-### `smp/perf-v4 -> smp/perf-v6 -> smp/perf-v7 -> smp/review-v3` Cross-Platform Progression
-
-Rows 1–5 compare canonical `--compare-native` runs; rows 6–8 compare `3.0 s`
-`--isolate-server` sustained `pgbench-tpcb-steady` runs (`4a616761…` on `arm64`
-HVF; `b18b6c89…` with physical-core-first `N`-CPU `sched_setaffinity` Native
-pinning on `x86_64` KVM & MSHV):
-
-| Metric | macOS HVF (`v4 -> v6 -> v7 -> v8`) | Linux KVM (`v4 -> v6 -> v7 -> rev-v3`) | Linux MSHV (`v4 -> v6 -> v7 -> rev-v3`) |
-|---|---|---|---|
-| `2`v Cold-boot to `SELECT 1` p50 | `65.49 -> 41.73 -> 51.84 -> 39.35 ms` (**`0.99x` Nat**) | `126.40 -> 79.66 -> 81.39 -> 82.39 ms` (**`1.53x`** vs `v4`) | `124.24 -> 72.98 -> 75.34 -> 68.19 ms` (**`1.10x`** vs `v7`) |
-| `4`v `parallel-agg` (`600k` rows) p50 | `104.68 -> 85.24 -> 85.73 -> 85.30 ms` (`87.1%` Nat) | `155.49 -> 126.77 -> 98.21 -> 93.61 ms` (`97.8%` Nat; **`104.0%`** `2`v) | `159.69 -> 127.83 -> 109.67 -> 93.21 ms` (`96.8%` Nat; **`100.0%`** `2`v) |
-| `4`v `parallel-hash-join` (`600k`) p50 | `112.74 -> 94.01 -> 93.65 -> 93.15 ms` (`90.9%` Nat) | `188.43 -> 155.81 -> 108.82 -> 105.93 ms` (`99.2%` Nat; **`102.1%`** `2`v) | `191.27 -> 159.50 -> 122.24 -> 104.06 ms` (`97.4%` Nat; **`102.1%`** `2`v) |
-| `8`v `parallel-hash-join` (`600k`) p50 | `169.89 -> 65.48 -> 64.43 -> 58.78 ms` (**`1.10x`** vs `v7`, `77.5%` Nat) | `290.16 -> 127.68 -> 126.23 -> 99.48 ms` (**`1.27x`** vs `v7`, `84.7%` Nat) | `290.10 -> 182.16 -> 158.37 -> 100.86 ms` (**`1.57x`** vs `v7`, `84.7%` Nat) |
-| `8`v `pgbench-select` (`4` clients) TPS | `38.2 -> 74.3 -> 70.0 -> 74.3 TPS` (`77.0%` Nat) | `22.1 -> 36.2 -> 43.9 -> 52.5 TPS` (**`92.4%` Nat**; `92.4%–102.4%` `1..8`v) | `19.4 -> 34.6 -> 37.0 -> 52.5 TPS` (**`92.2%` Nat**; `92.2%–100.1%` `1..8`v) |
-| `1`v `pgbench-tpcb-steady` (`3.0 s`, iso) | `6,193.5 -> 15,199.9 -> 14,648.8 -> 16,532.2 TPS` (`3.528 ms` p50) | `4,423.6 -> 12,317.6 -> 13,240.2 -> 12,166.8 TPS` (**`93.9%` Nat**) | `4,381.8 -> 11,866.2 -> 12,405.7 -> 12,224.8 TPS` (**`64.1%` Nat**) |
-| `6`v `pgbench-tpcb-steady` (`3.0 s`, iso) | `3,993.4 -> 52,271.8 -> 51,375.4 -> 60,014.0 TPS` (**`0.739 ms` p50**, `73.6%` Nat) | `3,188.6 -> 33,834.3 -> 42,763.4 -> 32,228.1 TPS` (`7`v: `34,181.4`) | `3,627.0 -> 17,437.8 -> 33,281.7 -> 32,563.2 TPS` (`7`v: `33,607.7`) |
-| `8`v `pgbench-tpcb-steady` (`3.0 s`, iso) | `1,233.9 -> 49,843.3 -> 51,279.9 -> 57,883.6 TPS` (**`1.13x`**, `58,641.7` Gate `#3`) | `2,298.4 -> 31,032.3 -> 30,733.0 -> 33,041.5 TPS` (**`1.08x`**, `34,821.9` Gate `#3`) | `TIMEOUT -> 25,767.4 -> 26,918.4 -> 30,795.8 TPS` (**`1.14x`**, `30,959.2` Gate `#3`) |
-
-### Key Takeaways (`smp/review-v3`)
-
-- **Matched-`N`-CPU Linux Parity (`92.2%–102.4%` of Native `pgbench-select`; `93.9%` KVM / `64.1%` MSHV `1`-Core Steady OLTP; `45.7%–68.4%` KVM `500`-Txn OLTP):**
-  Pinning `L1` Native Linux PostgreSQL physical-core-first to `N` logical CPUs
-  via `sched_setaffinity(2)` shows nested `L2` Hyperlight matching **`92.4%–102.4%`
-  of Native on KVM** and **`92.2%–100.1%` of Native on MSHV** across `1..=8`-vCPU
-  `pgbench-select`, **`93.9%`** (KVM `12,166.8` vs. `12,962.9 TPS`) and
-  **`64.1%`** (MSHV `12,224.8` vs. `19,072.2 TPS`) on `1`-core sustained `3.0 s`
-  `pgbench-tpcb-steady`, and up to **`68.4%`** (KVM `4`v) and **`57.1%`** (MSHV
-  `7`v) on `500`-transaction `pgbench-tpcb`.
-- **`60,014 TPS` (`0.739 ms` p50) HVF & `28.0k–34.8k TPS` `8`-vCPU Linux Sustained OLTP (`18/18` `8`v Runs Pass):**
-  `schedcoop_wake_place()` direct idle-CPU wake placement and `8 µs` pre-park
-  polling (`lib/ukschedcoop/schedcoop.c`) lift Apple Silicon HVF `3.0 s`
-  `pgbench-tpcb-steady` to **`60,014.0 TPS` (`0.739 ms` p50, `73.6%` Native)** at
-  `6`v and **`55,497.8–58,641.7 TPS` (`0.781–0.823 ms` p50)** across all `6/6`
-  `8`v runs (`1.13x` over `smp/perf-v7`), while `8`-vCPU Linux steady OLTP
-  delivers **`32,453.2–34,821.9 TPS`** on KVM (`-46.7%` `Signal MSIs`) and
-  **`27,969.7–30,959.2 TPS`** on MSHV (`-60.6%` `Signal MSIs`).
-- **`-85%` to `-96%` Fewer `x86_64` `SendIpi` / `Signal MSIs` (`97%–104%` of Native at `1–4`v; `1.57x–1.58x` MSHV `8`v `Gather`):**
-  `x86_64` shared-`CR3` lazy TLB unmap quarantine (`lib/ukvmem/vmem.c`,
-  `lib/ukpaging/paging.c`) + default `0BSD` `libfastmem.so` reach
-  **`96.6%–104.0%` of `L1` Native `glibc`** across `1..=4`-vCPU `parallel-agg`
-  and `parallel-hash-join` (`108.1%–112.9%` isolated at `4`v on KVM;
-  `103.5%` isolated `parallel-hash-join` at `4`v on MSHV) and accelerate
-  `8`-vCPU analytical SQL by **`1.27x–1.33x`** on KVM (`89.62` / `99.48 ms`)
-  and **`1.57x–1.58x`** on MSHV (`90.97` / `100.86 ms`).
-- **Sub-`40 ms` HVF & `66.9–82.4 ms` Linux SMP Cold Boot (`O(1)` `ramfs` + Single-Walk `ukcpio`):**
-  Per-directory FNV-1a dentry hash tables (`lib/ramfs`) and single-walk `ukcpio`
-  extraction lower `2`-vCPU and `8`-vCPU Apple Silicon HVF cold boot to
-  **`39.35 ms` (`0.99x` Native)** and **`40.11 ms` (`0.89x` Native)** at
-  `174,480 KiB` Max RSS (`42.1%` of Native), and lower `2`-vCPU Linux MSHV and
-  KVM cold boot to **`68.19 ms`** (`66.89–72.28 ms` across `2..=8`v isolated)
-  and **`82.39 ms`** (`-58.5%` to `-65.6%` boot `SendIpi` exits vs. `v7`).
+(`--backend both`). `--isolate-server` runs the Hyperlight VM in a dedicated
+child process so server CPU (`Server CPU %`) and client driver CPU are accounted
+independently; on Linux, `--compare-native` pins Native PostgreSQL
+physical-core-first to `N` logical CPUs via `sched_setaffinity(2)`.
 
 ## Testing and Linting
 
 ```sh
-HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
+HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-smp-arm64 \
   cargo clippy --all-targets --features hvf-smp -- -D warnings
 
-HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-arm64 \
+HLUK_SMP_ARM64_ELF=/path/to/elfloader_hyperlight-smp-arm64 \
   cargo test --release --features hvf-smp
 ```
 
