@@ -1,0 +1,3390 @@
+{
+  "schema_version": 1,
+  "generated_unix_s": 1797748843,
+  "host_os": "linux",
+  "host_arch": "x86_64",
+  "kernel_release": "Linux 6.18.58.mshv2-3.azl3",
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "pg_version": "PostgreSQL 17.4 on x86_64-pc-linux-musl",
+  "initrd_bytes": 40907776,
+  "initrd_sha256": "473463ed4e2ed61ba0547bbaa810fd284607beb468e905ffe5ca6305a2045401",
+  "memory_mb": 768,
+  "vcpus_tested": [
+    1,
+    2,
+    4,
+    6,
+    7,
+    8
+  ],
+  "cold_boot": [
+    {
+      "vcpus": 1,
+      "iterations": 3,
+      "latency": {
+        "samples": 3,
+        "min_ms": 90.14693,
+        "p50_ms": 91.349641,
+        "p95_ms": 110.544558,
+        "p99_ms": 110.544558,
+        "max_ms": 110.544558,
+        "mean_ms": 97.347043
+      },
+      "step_turns_mean": 9.333333333333334,
+      "process_cpu": {
+        "user_cpu_ms": 172.529,
+        "sys_cpu_ms": 134.22500000000002,
+        "total_cpu_ms": 306.754,
+        "cpu_pct_of_wall": 74.7182137658053,
+        "cpu_pct_per_vcpu": 74.7182137658053,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": null
+    },
+    {
+      "vcpus": 2,
+      "iterations": 3,
+      "latency": {
+        "samples": 3,
+        "min_ms": 65.388558,
+        "p50_ms": 65.439252,
+        "p95_ms": 65.829889,
+        "p99_ms": 65.829889,
+        "max_ms": 65.829889,
+        "mean_ms": 65.55256633333333
+      },
+      "step_turns_mean": 1.0,
+      "process_cpu": {
+        "user_cpu_ms": 191.45,
+        "sys_cpu_ms": 84.257,
+        "total_cpu_ms": 275.707,
+        "cpu_pct_of_wall": 88.53674388549926,
+        "cpu_pct_per_vcpu": 44.26837194274963,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 3,
+        "vm_exits": 290,
+        "virtq_notify_exits": 141,
+        "halt_exits": 6,
+        "start_vcpu_exits": 3,
+        "send_ipi_exits": 83,
+        "park_vcpu_exits": 57,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 83,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "vcpus": 4,
+      "iterations": 3,
+      "latency": {
+        "samples": 3,
+        "min_ms": 66.60962,
+        "p50_ms": 67.884831,
+        "p95_ms": 68.381185,
+        "p99_ms": 68.381185,
+        "max_ms": 68.381185,
+        "mean_ms": 67.625212
+      },
+      "step_turns_mean": 1.6666666666666667,
+      "process_cpu": {
+        "user_cpu_ms": 219.31399999999996,
+        "sys_cpu_ms": 93.49800000000002,
+        "total_cpu_ms": 312.812,
+        "cpu_pct_of_wall": 97.42911770214641,
+        "cpu_pct_per_vcpu": 24.357279425536603,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 5,
+        "vm_exits": 358,
+        "virtq_notify_exits": 143,
+        "halt_exits": 8,
+        "start_vcpu_exits": 9,
+        "send_ipi_exits": 108,
+        "park_vcpu_exits": 90,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 139,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "vcpus": 6,
+      "iterations": 3,
+      "latency": {
+        "samples": 3,
+        "min_ms": 70.159803,
+        "p50_ms": 70.476081,
+        "p95_ms": 70.482812,
+        "p99_ms": 70.482812,
+        "max_ms": 70.482812,
+        "mean_ms": 70.37289866666667
+      },
+      "step_turns_mean": 1.3333333333333333,
+      "process_cpu": {
+        "user_cpu_ms": 250.765,
+        "sys_cpu_ms": 82.649,
+        "total_cpu_ms": 333.414,
+        "cpu_pct_of_wall": 101.35455187404236,
+        "cpu_pct_per_vcpu": 16.892425312340393,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 4,
+        "vm_exits": 409,
+        "virtq_notify_exits": 141,
+        "halt_exits": 7,
+        "start_vcpu_exits": 15,
+        "send_ipi_exits": 132,
+        "park_vcpu_exits": 114,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 175,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "vcpus": 7,
+      "iterations": 3,
+      "latency": {
+        "samples": 3,
+        "min_ms": 69.549358,
+        "p50_ms": 69.645141,
+        "p95_ms": 72.561422,
+        "p99_ms": 72.561422,
+        "max_ms": 72.561422,
+        "mean_ms": 70.585307
+      },
+      "step_turns_mean": 1.3333333333333333,
+      "process_cpu": {
+        "user_cpu_ms": 226.966,
+        "sys_cpu_ms": 105.38299999999992,
+        "total_cpu_ms": 332.34899999999993,
+        "cpu_pct_of_wall": 100.88171552455039,
+        "cpu_pct_per_vcpu": 14.41167364636434,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 4,
+        "vm_exits": 413,
+        "virtq_notify_exits": 142,
+        "halt_exits": 7,
+        "start_vcpu_exits": 18,
+        "send_ipi_exits": 129,
+        "park_vcpu_exits": 117,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 165,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 3
+      }
+    },
+    {
+      "vcpus": 8,
+      "iterations": 3,
+      "latency": {
+        "samples": 3,
+        "min_ms": 69.706671,
+        "p50_ms": 71.023131,
+        "p95_ms": 71.501274,
+        "p99_ms": 71.501274,
+        "max_ms": 71.501274,
+        "mean_ms": 70.743692
+      },
+      "step_turns_mean": 1.6666666666666667,
+      "process_cpu": {
+        "user_cpu_ms": 222.68999999999983,
+        "sys_cpu_ms": 108.101,
+        "total_cpu_ms": 330.7909999999998,
+        "cpu_pct_of_wall": 100.79802701569096,
+        "cpu_pct_per_vcpu": 12.59975337696137,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 5,
+        "vm_exits": 409,
+        "virtq_notify_exits": 142,
+        "halt_exits": 8,
+        "start_vcpu_exits": 21,
+        "send_ipi_exits": 125,
+        "park_vcpu_exits": 113,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 161,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 9
+      }
+    }
+  ],
+  "parallel_queries": [
+    {
+      "query_name": "parallel-agg",
+      "vcpus": 1,
+      "workers_planned": 0,
+      "workers_launched": 0,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 332.5647,
+        "p50_ms": 333.51759,
+        "p95_ms": 335.522036,
+        "p99_ms": 335.522036,
+        "max_ms": 335.522036,
+        "mean_ms": 333.663526
+      },
+      "rows_per_sec": 1798037.7119027225,
+      "speedup_vs_1vcpu": 1.0,
+      "result_digest": "0x8b52ed594e44de67",
+      "step_turns": 10,
+      "process_cpu": {
+        "user_cpu_ms": 1671.2470000000003,
+        "sys_cpu_ms": 0.5749999999999318,
+        "total_cpu_ms": 1671.8220000000001,
+        "cpu_pct_of_wall": 100.19996678628777,
+        "cpu_pct_per_vcpu": 100.19996678628777,
+        "max_rss_kb": 349924
+      },
+      "server_cpu": {
+        "user_cpu_ms": 1670.0,
+        "sys_cpu_ms": 0.0,
+        "total_cpu_ms": 1670.0,
+        "cpu_pct_of_wall": 100.09076596258488,
+        "cpu_pct_per_vcpu": 100.09076596258488,
+        "max_rss_kb": 349924
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.247000000000071,
+        "sys_cpu_ms": 0.5749999999999318,
+        "total_cpu_ms": 1.8220000000000027,
+        "cpu_pct_of_wall": 0.10920082370289216,
+        "cpu_pct_per_vcpu": 0.10920082370289216,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": null
+    },
+    {
+      "query_name": "parallel-hash-join",
+      "vcpus": 1,
+      "workers_planned": 0,
+      "workers_launched": 0,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 370.784561,
+        "p50_ms": 371.664507,
+        "p95_ms": 373.912163,
+        "p99_ms": 373.912163,
+        "max_ms": 373.912163,
+        "mean_ms": 372.1875424
+      },
+      "rows_per_sec": 1611957.657511063,
+      "speedup_vs_1vcpu": 1.0,
+      "result_digest": "0x84f6dce2a1f6dd6c",
+      "step_turns": 10,
+      "process_cpu": {
+        "user_cpu_ms": 1861.2239999999993,
+        "sys_cpu_ms": 0.5649999999999409,
+        "total_cpu_ms": 1861.7889999999993,
+        "cpu_pct_of_wall": 100.03750117399544,
+        "cpu_pct_per_vcpu": 100.03750117399544,
+        "max_rss_kb": 349924
+      },
+      "server_cpu": {
+        "user_cpu_ms": 1860.0,
+        "sys_cpu_ms": 0.0,
+        "total_cpu_ms": 1860.0,
+        "cpu_pct_of_wall": 99.9413747656859,
+        "cpu_pct_per_vcpu": 99.9413747656859,
+        "max_rss_kb": 349924
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.2239999999999327,
+        "sys_cpu_ms": 0.5649999999999409,
+        "total_cpu_ms": 1.7889999999998736,
+        "cpu_pct_of_wall": 0.09612640830956959,
+        "cpu_pct_per_vcpu": 0.09612640830956959,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": null
+    },
+    {
+      "query_name": "parallel-agg",
+      "vcpus": 2,
+      "workers_planned": 1,
+      "workers_launched": 1,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 169.472899,
+        "p50_ms": 169.714749,
+        "p95_ms": 170.830036,
+        "p99_ms": 170.830036,
+        "max_ms": 170.830036,
+        "mean_ms": 169.95942159999998
+      },
+      "rows_per_sec": 3529733.3234116454,
+      "speedup_vs_1vcpu": 1.9651656203433443,
+      "result_digest": "0x8b52ed594e44de67",
+      "step_turns": 5,
+      "process_cpu": {
+        "user_cpu_ms": 1691.0700000000002,
+        "sys_cpu_ms": 0.48500000000001364,
+        "total_cpu_ms": 1691.5550000000003,
+        "cpu_pct_of_wall": 199.02460172945288,
+        "cpu_pct_per_vcpu": 99.51230086472644,
+        "max_rss_kb": 327388
+      },
+      "server_cpu": {
+        "user_cpu_ms": 1690.0,
+        "sys_cpu_ms": 0.0,
+        "total_cpu_ms": 1690.0,
+        "cpu_pct_of_wall": 198.84164388552267,
+        "cpu_pct_per_vcpu": 99.42082194276134,
+        "max_rss_kb": 327388
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.0700000000001637,
+        "sys_cpu_ms": 0.48500000000001364,
+        "total_cpu_ms": 1.5550000000001774,
+        "cpu_pct_of_wall": 0.18295784393019116,
+        "cpu_pct_per_vcpu": 0.09147892196509558,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 5,
+        "vm_exits": 150,
+        "virtq_notify_exits": 20,
+        "halt_exits": 5,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 73,
+        "park_vcpu_exits": 52,
+        "kick_eintr_exits": 1,
+        "scalar_out_retirements": 0,
+        "signal_msis": 72,
+        "coalesced_ipis": 1,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "query_name": "parallel-hash-join",
+      "vcpus": 2,
+      "workers_planned": 1,
+      "workers_launched": 1,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 190.466805,
+        "p50_ms": 191.747058,
+        "p95_ms": 192.373388,
+        "p99_ms": 192.373388,
+        "max_ms": 192.373388,
+        "mean_ms": 191.5517706
+      },
+      "rows_per_sec": 3131850.816002634,
+      "speedup_vs_1vcpu": 1.938306177297385,
+      "result_digest": "0x84f6dce2a1f6dd6c",
+      "step_turns": 5,
+      "process_cpu": {
+        "user_cpu_ms": 1890.0,
+        "sys_cpu_ms": 21.729999999999905,
+        "total_cpu_ms": 1911.73,
+        "cpu_pct_of_wall": 199.57510534922386,
+        "cpu_pct_per_vcpu": 99.78755267461193,
+        "max_rss_kb": 327388
+      },
+      "server_cpu": {
+        "user_cpu_ms": 1890.0,
+        "sys_cpu_ms": 20.0,
+        "total_cpu_ms": 1910.0,
+        "cpu_pct_of_wall": 199.3945019521677,
+        "cpu_pct_per_vcpu": 99.69725097608385,
+        "max_rss_kb": 327388
+      },
+      "client_cpu": {
+        "user_cpu_ms": 0.0,
+        "sys_cpu_ms": 1.7299999999999045,
+        "total_cpu_ms": 1.7299999999999045,
+        "cpu_pct_of_wall": 0.18060339705614192,
+        "cpu_pct_per_vcpu": 0.09030169852807096,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 5,
+        "vm_exits": 148,
+        "virtq_notify_exits": 21,
+        "halt_exits": 5,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 69,
+        "park_vcpu_exits": 53,
+        "kick_eintr_exits": 3,
+        "scalar_out_retirements": 0,
+        "signal_msis": 69,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "query_name": "parallel-agg",
+      "vcpus": 4,
+      "workers_planned": 3,
+      "workers_launched": 3,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 91.1866,
+        "p50_ms": 91.423862,
+        "p95_ms": 91.775871,
+        "p99_ms": 91.775871,
+        "max_ms": 91.775871,
+        "mean_ms": 91.4642832
+      },
+      "rows_per_sec": 6557717.176111195,
+      "speedup_vs_1vcpu": 3.648036548707601,
+      "result_digest": "0x8b52ed594e44de67",
+      "step_turns": 8,
+      "process_cpu": {
+        "user_cpu_ms": 1781.0159999999996,
+        "sys_cpu_ms": 11.048999999999978,
+        "total_cpu_ms": 1792.0649999999996,
+        "cpu_pct_of_wall": 391.72851437359026,
+        "cpu_pct_per_vcpu": 97.93212859339756,
+        "max_rss_kb": 327520
+      },
+      "server_cpu": {
+        "user_cpu_ms": 1780.0,
+        "sys_cpu_ms": 10.0,
+        "total_cpu_ms": 1790.0,
+        "cpu_pct_of_wall": 391.2771248413014,
+        "cpu_pct_per_vcpu": 97.81928121032534,
+        "max_rss_kb": 327520
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.0160000000000764,
+        "sys_cpu_ms": 1.0489999999999782,
+        "total_cpu_ms": 2.0650000000000546,
+        "cpu_pct_of_wall": 0.4513895322889992,
+        "cpu_pct_per_vcpu": 0.1128473830722498,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 8,
+        "vm_exits": 360,
+        "virtq_notify_exits": 18,
+        "halt_exits": 8,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 205,
+        "park_vcpu_exits": 129,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 265,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "query_name": "parallel-hash-join",
+      "vcpus": 4,
+      "workers_planned": 3,
+      "workers_launched": 3,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 100.460366,
+        "p50_ms": 101.577296,
+        "p95_ms": 102.09061,
+        "p99_ms": 102.09061,
+        "max_ms": 102.09061,
+        "mean_ms": 101.44530379999999
+      },
+      "rows_per_sec": 5912767.987832627,
+      "speedup_vs_1vcpu": 3.6589328682267737,
+      "result_digest": "0x84f6dce2a1f6dd6c",
+      "step_turns": 7,
+      "process_cpu": {
+        "user_cpu_ms": 1991.2849999999999,
+        "sys_cpu_ms": 0.6850000000000591,
+        "total_cpu_ms": 1991.9699999999998,
+        "cpu_pct_of_wall": 392.6018816240986,
+        "cpu_pct_per_vcpu": 98.15047040602465,
+        "max_rss_kb": 327520
+      },
+      "server_cpu": {
+        "user_cpu_ms": 1990.0,
+        "sys_cpu_ms": 0.0,
+        "total_cpu_ms": 1990.0,
+        "cpu_pct_of_wall": 392.21360985956426,
+        "cpu_pct_per_vcpu": 98.05340246489106,
+        "max_rss_kb": 327520
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.2850000000000819,
+        "sys_cpu_ms": 0.6850000000000591,
+        "total_cpu_ms": 1.970000000000141,
+        "cpu_pct_of_wall": 0.38827176453437034,
+        "cpu_pct_per_vcpu": 0.09706794113359259,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 7,
+        "vm_exits": 339,
+        "virtq_notify_exits": 18,
+        "halt_exits": 7,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 195,
+        "park_vcpu_exits": 119,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 266,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 1
+      }
+    },
+    {
+      "query_name": "parallel-agg",
+      "vcpus": 6,
+      "workers_planned": 5,
+      "workers_launched": 5,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 88.032642,
+        "p50_ms": 89.167121,
+        "p95_ms": 89.910442,
+        "p99_ms": 89.910442,
+        "max_ms": 89.910442,
+        "mean_ms": 89.166586
+      },
+      "rows_per_sec": 6726879.020574307,
+      "speedup_vs_1vcpu": 3.740365128532074,
+      "result_digest": "0x8b52ed594e44de67",
+      "step_turns": 6,
+      "process_cpu": {
+        "user_cpu_ms": 2561.202,
+        "sys_cpu_ms": 10.748000000000047,
+        "total_cpu_ms": 2571.9500000000003,
+        "cpu_pct_of_wall": 576.7065498988698,
+        "cpu_pct_per_vcpu": 96.11775831647829,
+        "max_rss_kb": 327336
+      },
+      "server_cpu": {
+        "user_cpu_ms": 2560.0,
+        "sys_cpu_ms": 10.0,
+        "total_cpu_ms": 2570.0,
+        "cpu_pct_of_wall": 576.2693027625323,
+        "cpu_pct_per_vcpu": 96.04488379375539,
+        "max_rss_kb": 327336
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.2020000000002256,
+        "sys_cpu_ms": 0.7480000000000473,
+        "total_cpu_ms": 1.9500000000002728,
+        "cpu_pct_of_wall": 0.4372471363373911,
+        "cpu_pct_per_vcpu": 0.07287452272289852,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 6,
+        "vm_exits": 691,
+        "virtq_notify_exits": 19,
+        "halt_exits": 6,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 386,
+        "park_vcpu_exits": 280,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 580,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 1
+      }
+    },
+    {
+      "query_name": "parallel-hash-join",
+      "vcpus": 6,
+      "workers_planned": 5,
+      "workers_launched": 5,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 97.269437,
+        "p50_ms": 98.873909,
+        "p95_ms": 99.952766,
+        "p99_ms": 99.952766,
+        "max_ms": 99.952766,
+        "mean_ms": 98.6732158
+      },
+      "rows_per_sec": 6078873.9980116,
+      "speedup_vs_1vcpu": 3.7589745440326428,
+      "result_digest": "0x84f6dce2a1f6dd6c",
+      "step_turns": 5,
+      "process_cpu": {
+        "user_cpu_ms": 2851.803000000001,
+        "sys_cpu_ms": 10.0,
+        "total_cpu_ms": 2861.803000000001,
+        "cpu_pct_of_wall": 579.8846614710533,
+        "cpu_pct_per_vcpu": 96.64744357850888,
+        "max_rss_kb": 327336
+      },
+      "server_cpu": {
+        "user_cpu_ms": 2850.0,
+        "sys_cpu_ms": 10.0,
+        "total_cpu_ms": 2860.0,
+        "cpu_pct_of_wall": 579.5193211437726,
+        "cpu_pct_per_vcpu": 96.5865535239621,
+        "max_rss_kb": 327336
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.8029999999998836,
+        "sys_cpu_ms": 0.0,
+        "total_cpu_ms": 1.8029999999998836,
+        "cpu_pct_of_wall": 0.36534032728047355,
+        "cpu_pct_per_vcpu": 0.06089005454674559,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 5,
+        "vm_exits": 708,
+        "virtq_notify_exits": 19,
+        "halt_exits": 5,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 395,
+        "park_vcpu_exits": 289,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 609,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "query_name": "parallel-agg",
+      "vcpus": 7,
+      "workers_planned": 6,
+      "workers_launched": 6,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 87.299051,
+        "p50_ms": 88.101747,
+        "p95_ms": 88.601806,
+        "p99_ms": 88.601806,
+        "max_ms": 88.601806,
+        "mean_ms": 88.0984656
+      },
+      "rows_per_sec": 6808320.9092256585,
+      "speedup_vs_1vcpu": 3.7855956477230808,
+      "result_digest": "0x8b52ed594e44de67",
+      "step_turns": 6,
+      "process_cpu": {
+        "user_cpu_ms": 2921.0959999999995,
+        "sys_cpu_ms": 20.748000000000502,
+        "total_cpu_ms": 2941.844,
+        "cpu_pct_of_wall": 667.6339338960016,
+        "cpu_pct_per_vcpu": 95.37627627085737,
+        "max_rss_kb": 329580
+      },
+      "server_cpu": {
+        "user_cpu_ms": 2920.0,
+        "sys_cpu_ms": 20.0,
+        "total_cpu_ms": 2940.0,
+        "cpu_pct_of_wall": 667.2154491041146,
+        "cpu_pct_per_vcpu": 95.31649272915922,
+        "max_rss_kb": 329580
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.095999999999549,
+        "sys_cpu_ms": 0.7480000000000473,
+        "total_cpu_ms": 1.8439999999995962,
+        "cpu_pct_of_wall": 0.41848479188697885,
+        "cpu_pct_per_vcpu": 0.05978354169813983,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 6,
+        "vm_exits": 928,
+        "virtq_notify_exits": 18,
+        "halt_exits": 6,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 505,
+        "park_vcpu_exits": 399,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 791,
+        "coalesced_ipis": 2,
+        "dormant_ap_epochs": 2
+      }
+    },
+    {
+      "query_name": "parallel-hash-join",
+      "vcpus": 7,
+      "workers_planned": 6,
+      "workers_launched": 6,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 97.2121,
+        "p50_ms": 97.640125,
+        "p95_ms": 100.447627,
+        "p99_ms": 100.447627,
+        "max_ms": 100.447627,
+        "mean_ms": 98.23028
+      },
+      "rows_per_sec": 6106366.405611903,
+      "speedup_vs_1vcpu": 3.8064730765143944,
+      "result_digest": "0x84f6dce2a1f6dd6c",
+      "step_turns": 5,
+      "process_cpu": {
+        "user_cpu_ms": 3261.0020000000004,
+        "sys_cpu_ms": 40.6840000000002,
+        "total_cpu_ms": 3301.6860000000006,
+        "cpu_pct_of_wall": 672.0434824093049,
+        "cpu_pct_per_vcpu": 96.00621177275785,
+        "max_rss_kb": 329580
+      },
+      "server_cpu": {
+        "user_cpu_ms": 3260.0,
+        "sys_cpu_ms": 40.0,
+        "total_cpu_ms": 3300.0,
+        "cpu_pct_of_wall": 671.7003046173095,
+        "cpu_pct_per_vcpu": 95.95718637390135,
+        "max_rss_kb": 329580
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.0019999999999527,
+        "sys_cpu_ms": 0.6839999999999691,
+        "total_cpu_ms": 1.6859999999999218,
+        "cpu_pct_of_wall": 0.34317779199537307,
+        "cpu_pct_per_vcpu": 0.04902539885648187,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 5,
+        "vm_exits": 952,
+        "virtq_notify_exits": 19,
+        "halt_exits": 5,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 518,
+        "park_vcpu_exits": 410,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 850,
+        "coalesced_ipis": 1,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "query_name": "parallel-agg",
+      "vcpus": 8,
+      "workers_planned": 7,
+      "workers_launched": 7,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 89.401105,
+        "p50_ms": 90.151896,
+        "p95_ms": 95.524605,
+        "p99_ms": 95.524605,
+        "max_ms": 95.524605,
+        "mean_ms": 91.4415434
+      },
+      "rows_per_sec": 6558282.149457125,
+      "speedup_vs_1vcpu": 3.6995072183506825,
+      "result_digest": "0x8b52ed594e44de67",
+      "step_turns": 4,
+      "process_cpu": {
+        "user_cpu_ms": 3380.974,
+        "sys_cpu_ms": 20.684999999999945,
+        "total_cpu_ms": 3401.659,
+        "cpu_pct_of_wall": 743.6346499413391,
+        "cpu_pct_per_vcpu": 92.9543312426674,
+        "max_rss_kb": 329348
+      },
+      "server_cpu": {
+        "user_cpu_ms": 3380.0,
+        "sys_cpu_ms": 20.0,
+        "total_cpu_ms": 3400.0,
+        "cpu_pct_of_wall": 743.2719769384743,
+        "cpu_pct_per_vcpu": 92.90899711730928,
+        "max_rss_kb": 329348
+      },
+      "client_cpu": {
+        "user_cpu_ms": 0.9740000000001601,
+        "sys_cpu_ms": 0.6849999999999454,
+        "total_cpu_ms": 1.6590000000001055,
+        "cpu_pct_of_wall": 0.3626730028650021,
+        "cpu_pct_per_vcpu": 0.04533412535812526,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 4,
+        "vm_exits": 1159,
+        "virtq_notify_exits": 22,
+        "halt_exits": 4,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 648,
+        "park_vcpu_exits": 485,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 1013,
+        "coalesced_ipis": 4,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "query_name": "parallel-hash-join",
+      "vcpus": 8,
+      "workers_planned": 7,
+      "workers_launched": 7,
+      "rows_scanned": 600000,
+      "iterations": 5,
+      "latency": {
+        "samples": 5,
+        "min_ms": 96.720483,
+        "p50_ms": 98.874145,
+        "p95_ms": 112.593187,
+        "p99_ms": 112.593187,
+        "max_ms": 112.593187,
+        "mean_ms": 102.2146874
+      },
+      "rows_per_sec": 5866077.0732564675,
+      "speedup_vs_1vcpu": 3.7589655718388264,
+      "result_digest": "0x84f6dce2a1f6dd6c",
+      "step_turns": 5,
+      "process_cpu": {
+        "user_cpu_ms": 3800.0,
+        "sys_cpu_ms": 31.71900000000005,
+        "total_cpu_ms": 3831.719,
+        "cpu_pct_of_wall": 749.2386325687067,
+        "cpu_pct_per_vcpu": 93.65482907108834,
+        "max_rss_kb": 329348
+      },
+      "server_cpu": {
+        "user_cpu_ms": 3800.0,
+        "sys_cpu_ms": 30.0,
+        "total_cpu_ms": 3830.0,
+        "cpu_pct_of_wall": 748.9025063524091,
+        "cpu_pct_per_vcpu": 93.61281329405114,
+        "max_rss_kb": 329348
+      },
+      "client_cpu": {
+        "user_cpu_ms": 0.0,
+        "sys_cpu_ms": 1.719000000000051,
+        "total_cpu_ms": 1.719000000000051,
+        "cpu_pct_of_wall": 0.3361262162976056,
+        "cpu_pct_per_vcpu": 0.0420157770372007,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 5,
+        "vm_exits": 1175,
+        "virtq_notify_exits": 18,
+        "halt_exits": 5,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 647,
+        "park_vcpu_exits": 505,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 1014,
+        "coalesced_ipis": 4,
+        "dormant_ap_epochs": 3
+      }
+    }
+  ],
+  "concurrent_tps": [
+    {
+      "workload": "pgbench-select",
+      "vcpus": 1,
+      "clients": 4,
+      "total_transactions": 16,
+      "wall_ms": 1386.720747,
+      "tps": 11.538011553237402,
+      "speedup_vs_1vcpu": 1.0,
+      "tx_latency": {
+        "samples": 16,
+        "min_ms": 172.103568,
+        "p50_ms": 346.238828,
+        "p95_ms": 517.900222,
+        "p99_ms": 517.900222,
+        "max_ms": 517.900222,
+        "mean_ms": 324.7857626875
+      },
+      "step_turns": 5,
+      "process_cpu": {
+        "user_cpu_ms": 1390.000000000001,
+        "sys_cpu_ms": 1.3290000000000646,
+        "total_cpu_ms": 1391.329000000001,
+        "cpu_pct_of_wall": 100.33231297721407,
+        "cpu_pct_per_vcpu": 100.33231297721407,
+        "max_rss_kb": 358148
+      },
+      "server_cpu": {
+        "user_cpu_ms": 1390.0,
+        "sys_cpu_ms": 0.0,
+        "total_cpu_ms": 1390.0,
+        "cpu_pct_of_wall": 100.23647536874994,
+        "cpu_pct_per_vcpu": 100.23647536874994,
+        "max_rss_kb": 358148
+      },
+      "client_cpu": {
+        "user_cpu_ms": 0.0,
+        "sys_cpu_ms": 1.3290000000000646,
+        "total_cpu_ms": 1.3290000000000646,
+        "cpu_pct_of_wall": 0.09583760846408282,
+        "cpu_pct_per_vcpu": 0.09583760846408282,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": null
+    },
+    {
+      "workload": "pgbench-tpcb",
+      "vcpus": 1,
+      "clients": 8,
+      "total_transactions": 320,
+      "wall_ms": 44.769856,
+      "tps": 7147.666501317315,
+      "speedup_vs_1vcpu": 1.0,
+      "tx_latency": {
+        "samples": 320,
+        "min_ms": 3.76661,
+        "p50_ms": 7.029628,
+        "p95_ms": 16.975771,
+        "p99_ms": 18.737532,
+        "max_ms": 18.738503,
+        "mean_ms": 8.520411021874999
+      },
+      "step_turns": 6,
+      "process_cpu": {
+        "user_cpu_ms": 40.0,
+        "sys_cpu_ms": 1.552000000000021,
+        "total_cpu_ms": 41.55200000000002,
+        "cpu_pct_of_wall": 92.8124495196054,
+        "cpu_pct_per_vcpu": 92.8124495196054,
+        "max_rss_kb": 388868
+      },
+      "server_cpu": {
+        "user_cpu_ms": 40.0,
+        "sys_cpu_ms": 0.0,
+        "total_cpu_ms": 40.0,
+        "cpu_pct_of_wall": 89.34583126646645,
+        "cpu_pct_per_vcpu": 89.34583126646645,
+        "max_rss_kb": 388868
+      },
+      "client_cpu": {
+        "user_cpu_ms": 0.0,
+        "sys_cpu_ms": 1.552000000000021,
+        "total_cpu_ms": 1.552000000000021,
+        "cpu_pct_of_wall": 3.466618253138945,
+        "cpu_pct_per_vcpu": 3.466618253138945,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": null
+    },
+    {
+      "workload": "pgbench-tpcb-steady",
+      "vcpus": 1,
+      "clients": 8,
+      "total_transactions": 37288,
+      "wall_ms": 3004.914025,
+      "tps": 12409.00727600684,
+      "speedup_vs_1vcpu": 1.0,
+      "tx_latency": {
+        "samples": 37288,
+        "min_ms": 0.95827,
+        "p50_ms": 4.968548,
+        "p95_ms": 8.157028,
+        "p99_ms": 8.847117,
+        "max_ms": 18.130057,
+        "mean_ms": 5.148478504585926
+      },
+      "step_turns": 583,
+      "process_cpu": {
+        "user_cpu_ms": 2994.188,
+        "sys_cpu_ms": 120.14199999999994,
+        "total_cpu_ms": 3114.33,
+        "cpu_pct_of_wall": 103.6412347937309,
+        "cpu_pct_per_vcpu": 103.6412347937309,
+        "max_rss_kb": 417540
+      },
+      "server_cpu": {
+        "user_cpu_ms": 2900.0,
+        "sys_cpu_ms": 100.0,
+        "total_cpu_ms": 3000.0,
+        "cpu_pct_of_wall": 99.83646703502606,
+        "cpu_pct_per_vcpu": 99.83646703502606,
+        "max_rss_kb": 417540
+      },
+      "client_cpu": {
+        "user_cpu_ms": 94.18799999999987,
+        "sys_cpu_ms": 20.14199999999994,
+        "total_cpu_ms": 114.32999999999981,
+        "cpu_pct_of_wall": 3.804767758704837,
+        "cpu_pct_per_vcpu": 3.804767758704837,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": null
+    },
+    {
+      "workload": "pgbench-select",
+      "vcpus": 2,
+      "clients": 4,
+      "total_transactions": 16,
+      "wall_ms": 728.4216839999999,
+      "tps": 21.965298880366664,
+      "speedup_vs_1vcpu": 1.9037334794662701,
+      "tx_latency": {
+        "samples": 16,
+        "min_ms": 71.165983,
+        "p50_ms": 122.220351,
+        "p95_ms": 372.74126,
+        "p99_ms": 372.74126,
+        "max_ms": 372.74126,
+        "mean_ms": 147.524206375
+      },
+      "step_turns": 1,
+      "process_cpu": {
+        "user_cpu_ms": 1460.0,
+        "sys_cpu_ms": 12.208999999999946,
+        "total_cpu_ms": 1472.2089999999998,
+        "cpu_pct_of_wall": 202.1094418710358,
+        "cpu_pct_per_vcpu": 101.0547209355179,
+        "max_rss_kb": 327388
+      },
+      "server_cpu": {
+        "user_cpu_ms": 1460.0,
+        "sys_cpu_ms": 10.0,
+        "total_cpu_ms": 1470.0,
+        "cpu_pct_of_wall": 201.80618346336874,
+        "cpu_pct_per_vcpu": 100.90309173168437,
+        "max_rss_kb": 327388
+      },
+      "client_cpu": {
+        "user_cpu_ms": 0.0,
+        "sys_cpu_ms": 2.2089999999999463,
+        "total_cpu_ms": 2.2089999999999463,
+        "cpu_pct_of_wall": 0.3032584076670549,
+        "cpu_pct_per_vcpu": 0.15162920383352746,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 1,
+        "vm_exits": 131,
+        "virtq_notify_exits": 36,
+        "halt_exits": 1,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 86,
+        "park_vcpu_exits": 8,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 86,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-tpcb",
+      "vcpus": 2,
+      "clients": 8,
+      "total_transactions": 320,
+      "wall_ms": 31.418414,
+      "tps": 10185.109916751368,
+      "speedup_vs_1vcpu": 1.4249559509910334,
+      "tx_latency": {
+        "samples": 320,
+        "min_ms": 0.192664,
+        "p50_ms": 1.973076,
+        "p95_ms": 13.232311,
+        "p99_ms": 15.764058,
+        "max_ms": 16.299528,
+        "mean_ms": 3.3646406781250002
+      },
+      "step_turns": 0,
+      "process_cpu": {
+        "user_cpu_ms": 71.86999999999898,
+        "sys_cpu_ms": 12.448999999999955,
+        "total_cpu_ms": 84.31899999999894,
+        "cpu_pct_of_wall": 268.3744634595462,
+        "cpu_pct_per_vcpu": 134.1872317297731,
+        "max_rss_kb": 327388
+      },
+      "server_cpu": {
+        "user_cpu_ms": 70.0,
+        "sys_cpu_ms": 10.0,
+        "total_cpu_ms": 80.0,
+        "cpu_pct_of_wall": 254.62774791878422,
+        "cpu_pct_per_vcpu": 127.31387395939211,
+        "max_rss_kb": 327388
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.8699999999998909,
+        "sys_cpu_ms": 2.4489999999999554,
+        "total_cpu_ms": 4.318999999999846,
+        "cpu_pct_of_wall": 13.746715540764873,
+        "cpu_pct_per_vcpu": 6.8733577703824364,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 1,
+        "vm_exits": 349,
+        "virtq_notify_exits": 342,
+        "halt_exits": 1,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 4,
+        "park_vcpu_exits": 2,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 4,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-tpcb-steady",
+      "vcpus": 2,
+      "clients": 8,
+      "total_transactions": 34416,
+      "wall_ms": 3002.685104,
+      "tps": 11461.741344156613,
+      "speedup_vs_1vcpu": 0.9236630367941042,
+      "tx_latency": {
+        "samples": 34416,
+        "min_ms": 0.168753,
+        "p50_ms": 2.580007,
+        "p95_ms": 7.863985,
+        "p99_ms": 9.120473,
+        "max_ms": 19.043192,
+        "mean_ms": 3.2915120885344025
+      },
+      "step_turns": 1,
+      "process_cpu": {
+        "user_cpu_ms": 7890.266000000001,
+        "sys_cpu_ms": 1050.3020000000001,
+        "total_cpu_ms": 8940.568000000001,
+        "cpu_pct_of_wall": 297.75243458229784,
+        "cpu_pct_per_vcpu": 148.87621729114892,
+        "max_rss_kb": 327388
+      },
+      "server_cpu": {
+        "user_cpu_ms": 7640.0,
+        "sys_cpu_ms": 820.0,
+        "total_cpu_ms": 8460.0,
+        "cpu_pct_of_wall": 281.747825928536,
+        "cpu_pct_per_vcpu": 140.873912964268,
+        "max_rss_kb": 327388
+      },
+      "client_cpu": {
+        "user_cpu_ms": 250.26599999999985,
+        "sys_cpu_ms": 230.30200000000002,
+        "total_cpu_ms": 480.56799999999987,
+        "cpu_pct_of_wall": 16.004608653761778,
+        "cpu_pct_per_vcpu": 8.002304326880889,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 1,
+        "vm_exits": 38413,
+        "virtq_notify_exits": 38348,
+        "halt_exits": 1,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 47,
+        "park_vcpu_exits": 17,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 47,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-select",
+      "vcpus": 4,
+      "clients": 4,
+      "total_transactions": 16,
+      "wall_ms": 388.28306699999996,
+      "tps": 41.20705062834996,
+      "speedup_vs_1vcpu": 3.571417001813267,
+      "tx_latency": {
+        "samples": 16,
+        "min_ms": 54.623128,
+        "p50_ms": 88.675957,
+        "p95_ms": 117.464388,
+        "p99_ms": 117.464388,
+        "max_ms": 117.464388,
+        "mean_ms": 89.5788306875
+      },
+      "step_turns": 1,
+      "process_cpu": {
+        "user_cpu_ms": 1501.8649999999998,
+        "sys_cpu_ms": 10.0,
+        "total_cpu_ms": 1511.8649999999998,
+        "cpu_pct_of_wall": 389.37185998893943,
+        "cpu_pct_per_vcpu": 97.34296499723486,
+        "max_rss_kb": 327520
+      },
+      "server_cpu": {
+        "user_cpu_ms": 1500.0,
+        "sys_cpu_ms": 10.0,
+        "total_cpu_ms": 1510.0,
+        "cpu_pct_of_wall": 388.8915403050528,
+        "cpu_pct_per_vcpu": 97.2228850762632,
+        "max_rss_kb": 327520
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.865000000000009,
+        "sys_cpu_ms": 0.0,
+        "total_cpu_ms": 1.865000000000009,
+        "cpu_pct_of_wall": 0.4803196838867066,
+        "cpu_pct_per_vcpu": 0.12007992097167665,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 1,
+        "vm_exits": 188,
+        "virtq_notify_exits": 36,
+        "halt_exits": 1,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 123,
+        "park_vcpu_exits": 28,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 297,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-tpcb",
+      "vcpus": 4,
+      "clients": 8,
+      "total_transactions": 320,
+      "wall_ms": 20.54417,
+      "tps": 15576.195095737623,
+      "speedup_vs_1vcpu": 2.179200035825249,
+      "tx_latency": {
+        "samples": 320,
+        "min_ms": 0.239692,
+        "p50_ms": 1.789948,
+        "p95_ms": 7.365456,
+        "p99_ms": 8.207039,
+        "max_ms": 8.801817,
+        "mean_ms": 2.4275360249999998
+      },
+      "step_turns": 1,
+      "process_cpu": {
+        "user_cpu_ms": 85.125,
+        "sys_cpu_ms": 20.561000000000035,
+        "total_cpu_ms": 105.68600000000004,
+        "cpu_pct_of_wall": 514.4330484025397,
+        "cpu_pct_per_vcpu": 128.60826210063493,
+        "max_rss_kb": 327520
+      },
+      "server_cpu": {
+        "user_cpu_ms": 80.0,
+        "sys_cpu_ms": 20.0,
+        "total_cpu_ms": 100.0,
+        "cpu_pct_of_wall": 486.7560967418007,
+        "cpu_pct_per_vcpu": 121.68902418545018,
+        "max_rss_kb": 327520
+      },
+      "client_cpu": {
+        "user_cpu_ms": 5.125,
+        "sys_cpu_ms": 0.5610000000000355,
+        "total_cpu_ms": 5.6860000000000355,
+        "cpu_pct_of_wall": 27.676951660738958,
+        "cpu_pct_per_vcpu": 6.919237915184739,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 1,
+        "vm_exits": 373,
+        "virtq_notify_exits": 334,
+        "halt_exits": 1,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 19,
+        "park_vcpu_exits": 19,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 22,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-tpcb-steady",
+      "vcpus": 4,
+      "clients": 8,
+      "total_transactions": 64000,
+      "wall_ms": 3001.266652,
+      "tps": 21324.32983165669,
+      "speedup_vs_1vcpu": 1.7184557440697028,
+      "tx_latency": {
+        "samples": 64000,
+        "min_ms": 0.120238,
+        "p50_ms": 1.706016,
+        "p95_ms": 3.174974,
+        "p99_ms": 3.871245,
+        "max_ms": 9.170827,
+        "mean_ms": 1.7481001660625002
+      },
+      "step_turns": 3,
+      "process_cpu": {
+        "user_cpu_ms": 13417.871,
+        "sys_cpu_ms": 1934.8939999999998,
+        "total_cpu_ms": 15352.765,
+        "cpu_pct_of_wall": 511.5428510748668,
+        "cpu_pct_per_vcpu": 127.8857127687167,
+        "max_rss_kb": 327520
+      },
+      "server_cpu": {
+        "user_cpu_ms": 12860.0,
+        "sys_cpu_ms": 1430.0,
+        "total_cpu_ms": 14290.0,
+        "cpu_pct_of_wall": 476.1323020224596,
+        "cpu_pct_per_vcpu": 119.0330755056149,
+        "max_rss_kb": 327520
+      },
+      "client_cpu": {
+        "user_cpu_ms": 557.8710000000001,
+        "sys_cpu_ms": 504.8940000000001,
+        "total_cpu_ms": 1062.7650000000003,
+        "cpu_pct_of_wall": 35.410549052407234,
+        "cpu_pct_per_vcpu": 8.852637263101808,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 3,
+        "vm_exits": 69888,
+        "virtq_notify_exits": 69693,
+        "halt_exits": 3,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 153,
+        "park_vcpu_exits": 39,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 289,
+        "coalesced_ipis": 1,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-select",
+      "vcpus": 6,
+      "clients": 4,
+      "total_transactions": 16,
+      "wall_ms": 330.900684,
+      "tps": 48.35287678039372,
+      "speedup_vs_1vcpu": 4.190746088031658,
+      "tx_latency": {
+        "samples": 16,
+        "min_ms": 65.357748,
+        "p50_ms": 73.21322,
+        "p95_ms": 97.049946,
+        "p99_ms": 97.049946,
+        "max_ms": 97.049946,
+        "mean_ms": 76.6794413125
+      },
+      "step_turns": 1,
+      "process_cpu": {
+        "user_cpu_ms": 1860.9489999999987,
+        "sys_cpu_ms": 10.58900000000017,
+        "total_cpu_ms": 1871.5379999999989,
+        "cpu_pct_of_wall": 565.5890393989027,
+        "cpu_pct_per_vcpu": 94.26483989981712,
+        "max_rss_kb": 327336
+      },
+      "server_cpu": {
+        "user_cpu_ms": 1860.0,
+        "sys_cpu_ms": 10.0,
+        "total_cpu_ms": 1870.0,
+        "cpu_pct_of_wall": 565.1242473708515,
+        "cpu_pct_per_vcpu": 94.1873745618086,
+        "max_rss_kb": 327336
+      },
+      "client_cpu": {
+        "user_cpu_ms": 0.9490000000000691,
+        "sys_cpu_ms": 0.5890000000001692,
+        "total_cpu_ms": 1.5380000000002383,
+        "cpu_pct_of_wall": 0.4647920280516066,
+        "cpu_pct_per_vcpu": 0.0774653380086011,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 1,
+        "vm_exits": 233,
+        "virtq_notify_exits": 34,
+        "halt_exits": 1,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 141,
+        "park_vcpu_exits": 57,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 451,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-tpcb",
+      "vcpus": 6,
+      "clients": 8,
+      "total_transactions": 320,
+      "wall_ms": 15.250367,
+      "tps": 20983.101586997873,
+      "speedup_vs_1vcpu": 2.935657614010207,
+      "tx_latency": {
+        "samples": 320,
+        "min_ms": 0.290386,
+        "p50_ms": 1.405335,
+        "p95_ms": 6.516637,
+        "p99_ms": 7.197428,
+        "max_ms": 7.999355,
+        "mean_ms": 2.1527690875
+      },
+      "step_turns": 1,
+      "process_cpu": {
+        "user_cpu_ms": 80.0,
+        "sys_cpu_ms": 15.092999999999847,
+        "total_cpu_ms": 95.09299999999985,
+        "cpu_pct_of_wall": 623.5456497538704,
+        "cpu_pct_per_vcpu": 103.9242749589784,
+        "max_rss_kb": 327336
+      },
+      "server_cpu": {
+        "user_cpu_ms": 80.0,
+        "sys_cpu_ms": 10.0,
+        "total_cpu_ms": 90.0,
+        "cpu_pct_of_wall": 590.1497321343152,
+        "cpu_pct_per_vcpu": 98.35828868905253,
+        "max_rss_kb": 327336
+      },
+      "client_cpu": {
+        "user_cpu_ms": 0.0,
+        "sys_cpu_ms": 5.092999999999847,
+        "total_cpu_ms": 5.092999999999847,
+        "cpu_pct_of_wall": 33.3959176195553,
+        "cpu_pct_per_vcpu": 5.565986269925883,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 1,
+        "vm_exits": 274,
+        "virtq_notify_exits": 220,
+        "halt_exits": 1,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 27,
+        "park_vcpu_exits": 26,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 34,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-tpcb-steady",
+      "vcpus": 6,
+      "clients": 8,
+      "total_transactions": 98728,
+      "wall_ms": 3001.6622509999997,
+      "tps": 32891.10890710935,
+      "speedup_vs_1vcpu": 2.6505834169913998,
+      "tx_latency": {
+        "samples": 98728,
+        "min_ms": 0.147268,
+        "p50_ms": 1.275671,
+        "p95_ms": 2.390958,
+        "p99_ms": 3.042765,
+        "max_ms": 8.28487,
+        "mean_ms": 1.335426724667774
+      },
+      "step_turns": 16,
+      "process_cpu": {
+        "user_cpu_ms": 18360.198,
+        "sys_cpu_ms": 2449.459,
+        "total_cpu_ms": 20809.657,
+        "cpu_pct_of_wall": 693.2711031385123,
+        "cpu_pct_per_vcpu": 115.54518385641872,
+        "max_rss_kb": 327336
+      },
+      "server_cpu": {
+        "user_cpu_ms": 17710.0,
+        "sys_cpu_ms": 1880.0,
+        "total_cpu_ms": 19590.0,
+        "cpu_pct_of_wall": 652.6383837313348,
+        "cpu_pct_per_vcpu": 108.77306395522247,
+        "max_rss_kb": 327336
+      },
+      "client_cpu": {
+        "user_cpu_ms": 650.1979999999999,
+        "sys_cpu_ms": 569.4589999999998,
+        "total_cpu_ms": 1219.6569999999997,
+        "cpu_pct_of_wall": 40.63271940717756,
+        "cpu_pct_per_vcpu": 6.77211990119626,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 16,
+        "vm_exits": 77045,
+        "virtq_notify_exits": 69951,
+        "halt_exits": 16,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 3720,
+        "park_vcpu_exits": 3358,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 4119,
+        "coalesced_ipis": 41,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-select",
+      "vcpus": 7,
+      "clients": 4,
+      "total_transactions": 16,
+      "wall_ms": 303.559729,
+      "tps": 52.70791370353345,
+      "speedup_vs_1vcpu": 4.568197341485965,
+      "tx_latency": {
+        "samples": 16,
+        "min_ms": 59.964191,
+        "p50_ms": 71.075498,
+        "p95_ms": 86.423057,
+        "p99_ms": 86.423057,
+        "max_ms": 86.423057,
+        "mean_ms": 71.724696875
+      },
+      "step_turns": 1,
+      "process_cpu": {
+        "user_cpu_ms": 1990.9910000000018,
+        "sys_cpu_ms": 0.6759999999999309,
+        "total_cpu_ms": 1991.6670000000017,
+        "cpu_pct_of_wall": 656.1038272635965,
+        "cpu_pct_per_vcpu": 93.72911818051378,
+        "max_rss_kb": 329580
+      },
+      "server_cpu": {
+        "user_cpu_ms": 1990.0,
+        "sys_cpu_ms": 0.0,
+        "total_cpu_ms": 1990.0,
+        "cpu_pct_of_wall": 655.5546766876972,
+        "cpu_pct_per_vcpu": 93.65066809824246,
+        "max_rss_kb": 329580
+      },
+      "client_cpu": {
+        "user_cpu_ms": 0.9909999999999854,
+        "sys_cpu_ms": 0.6759999999999309,
+        "total_cpu_ms": 1.6669999999999163,
+        "cpu_pct_of_wall": 0.5491505758986616,
+        "cpu_pct_per_vcpu": 0.07845008227123737,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 1,
+        "vm_exits": 335,
+        "virtq_notify_exits": 36,
+        "halt_exits": 1,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 186,
+        "park_vcpu_exits": 112,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 619,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-tpcb",
+      "vcpus": 7,
+      "clients": 8,
+      "total_transactions": 320,
+      "wall_ms": 19.531307,
+      "tps": 16383.952185073942,
+      "speedup_vs_1vcpu": 2.2922099376145177,
+      "tx_latency": {
+        "samples": 320,
+        "min_ms": 0.241871,
+        "p50_ms": 2.10526,
+        "p95_ms": 6.469049,
+        "p99_ms": 8.51639,
+        "max_ms": 8.571089,
+        "mean_ms": 2.772529821875
+      },
+      "step_turns": 2,
+      "process_cpu": {
+        "user_cpu_ms": 114.88100000000122,
+        "sys_cpu_ms": 10.54300000000012,
+        "total_cpu_ms": 125.42400000000134,
+        "cpu_pct_of_wall": 642.16900589398,
+        "cpu_pct_per_vcpu": 91.73842941342572,
+        "max_rss_kb": 329580
+      },
+      "server_cpu": {
+        "user_cpu_ms": 110.0,
+        "sys_cpu_ms": 10.0,
+        "total_cpu_ms": 120.0,
+        "cpu_pct_of_wall": 614.3982069402729,
+        "cpu_pct_per_vcpu": 87.77117242003898,
+        "max_rss_kb": 329580
+      },
+      "client_cpu": {
+        "user_cpu_ms": 4.880999999999858,
+        "sys_cpu_ms": 0.5429999999998927,
+        "total_cpu_ms": 5.423999999999751,
+        "cpu_pct_of_wall": 27.770798953699057,
+        "cpu_pct_per_vcpu": 3.9672569933855795,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 2,
+        "vm_exits": 434,
+        "virtq_notify_exits": 220,
+        "halt_exits": 2,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 103,
+        "park_vcpu_exits": 109,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 123,
+        "coalesced_ipis": 1,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-tpcb-steady",
+      "vcpus": 7,
+      "clients": 8,
+      "total_transactions": 98352,
+      "wall_ms": 3002.084783,
+      "tps": 32761.23331257697,
+      "speedup_vs_1vcpu": 2.6401171813253526,
+      "tx_latency": {
+        "samples": 98352,
+        "min_ms": 0.128509,
+        "p50_ms": 1.397397,
+        "p95_ms": 2.573566,
+        "p99_ms": 3.533009,
+        "max_ms": 9.257082,
+        "mean_ms": 1.4715957823226777
+      },
+      "step_turns": 53,
+      "process_cpu": {
+        "user_cpu_ms": 17473.577,
+        "sys_cpu_ms": 2434.5910000000003,
+        "total_cpu_ms": 19908.168,
+        "cpu_pct_of_wall": 663.1447623576327,
+        "cpu_pct_per_vcpu": 94.73496605109038,
+        "max_rss_kb": 329580
+      },
+      "server_cpu": {
+        "user_cpu_ms": 16710.0,
+        "sys_cpu_ms": 1840.0,
+        "total_cpu_ms": 18550.0,
+        "cpu_pct_of_wall": 617.9039347937031,
+        "cpu_pct_per_vcpu": 88.27199068481472,
+        "max_rss_kb": 329580
+      },
+      "client_cpu": {
+        "user_cpu_ms": 763.5769999999998,
+        "sys_cpu_ms": 594.5910000000003,
+        "total_cpu_ms": 1358.1680000000001,
+        "cpu_pct_of_wall": 45.24082756392961,
+        "cpu_pct_per_vcpu": 6.462975366275658,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 53,
+        "vm_exits": 72690,
+        "virtq_notify_exits": 47860,
+        "halt_exits": 53,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 12442,
+        "park_vcpu_exits": 12335,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 12291,
+        "coalesced_ipis": 701,
+        "dormant_ap_epochs": 3
+      }
+    },
+    {
+      "workload": "pgbench-select",
+      "vcpus": 8,
+      "clients": 4,
+      "total_transactions": 16,
+      "wall_ms": 311.708723,
+      "tps": 51.329971923820686,
+      "speedup_vs_1vcpu": 4.448771063105603,
+      "tx_latency": {
+        "samples": 16,
+        "min_ms": 66.168881,
+        "p50_ms": 70.499429,
+        "p95_ms": 87.992013,
+        "p99_ms": 87.992013,
+        "max_ms": 87.992013,
+        "mean_ms": 73.2938358125
+      },
+      "step_turns": 1,
+      "process_cpu": {
+        "user_cpu_ms": 2321.001,
+        "sys_cpu_ms": 40.705999999999676,
+        "total_cpu_ms": 2361.707,
+        "cpu_pct_of_wall": 757.6647125143173,
+        "cpu_pct_per_vcpu": 94.70808906428967,
+        "max_rss_kb": 329348
+      },
+      "server_cpu": {
+        "user_cpu_ms": 2320.0,
+        "sys_cpu_ms": 40.0,
+        "total_cpu_ms": 2360.0,
+        "cpu_pct_of_wall": 757.1170858763551,
+        "cpu_pct_per_vcpu": 94.63963573454438,
+        "max_rss_kb": 329348
+      },
+      "client_cpu": {
+        "user_cpu_ms": 1.000999999999749,
+        "sys_cpu_ms": 0.7059999999996762,
+        "total_cpu_ms": 1.7069999999994252,
+        "cpu_pct_of_wall": 0.5476266379620776,
+        "cpu_pct_per_vcpu": 0.0684533297452597,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 1,
+        "vm_exits": 432,
+        "virtq_notify_exits": 31,
+        "halt_exits": 1,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 286,
+        "park_vcpu_exits": 114,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 1230,
+        "coalesced_ipis": 0,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-tpcb",
+      "vcpus": 8,
+      "clients": 8,
+      "total_transactions": 320,
+      "wall_ms": 20.828228,
+      "tps": 15363.764982791623,
+      "speedup_vs_1vcpu": 2.1494798309294483,
+      "tx_latency": {
+        "samples": 320,
+        "min_ms": 0.269042,
+        "p50_ms": 1.927179,
+        "p95_ms": 6.756853,
+        "p99_ms": 7.889452,
+        "max_ms": 8.781596,
+        "mean_ms": 3.000844853125
+      },
+      "step_turns": 1,
+      "process_cpu": {
+        "user_cpu_ms": 96.00800000000163,
+        "sys_cpu_ms": 30.0,
+        "total_cpu_ms": 126.00800000000163,
+        "cpu_pct_of_wall": 604.9866556098849,
+        "cpu_pct_per_vcpu": 75.62333195123561,
+        "max_rss_kb": 329348
+      },
+      "server_cpu": {
+        "user_cpu_ms": 90.0,
+        "sys_cpu_ms": 30.0,
+        "total_cpu_ms": 120.0,
+        "cpu_pct_of_wall": 576.1411868546859,
+        "cpu_pct_per_vcpu": 72.01764835683574,
+        "max_rss_kb": 329348
+      },
+      "client_cpu": {
+        "user_cpu_ms": 6.008000000000266,
+        "sys_cpu_ms": 0.0,
+        "total_cpu_ms": 6.008000000000266,
+        "cpu_pct_of_wall": 28.84546875519255,
+        "cpu_pct_per_vcpu": 3.6056835943990686,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 1,
+        "vm_exits": 438,
+        "virtq_notify_exits": 163,
+        "halt_exits": 1,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 130,
+        "park_vcpu_exits": 144,
+        "kick_eintr_exits": 0,
+        "scalar_out_retirements": 0,
+        "signal_msis": 162,
+        "coalesced_ipis": 6,
+        "dormant_ap_epochs": 0
+      }
+    },
+    {
+      "workload": "pgbench-tpcb-steady",
+      "vcpus": 8,
+      "clients": 8,
+      "total_transactions": 102232,
+      "wall_ms": 3001.706185,
+      "tps": 34057.96360445584,
+      "speedup_vs_1vcpu": 2.7446162974138844,
+      "tx_latency": {
+        "samples": 102232,
+        "min_ms": 0.172888,
+        "p50_ms": 1.411384,
+        "p95_ms": 2.601445,
+        "p99_ms": 4.813957,
+        "max_ms": 50.535804,
+        "mean_ms": 1.5547997641638627
+      },
+      "step_turns": 169,
+      "process_cpu": {
+        "user_cpu_ms": 15339.354000000003,
+        "sys_cpu_ms": 2447.163,
+        "total_cpu_ms": 17786.517000000003,
+        "cpu_pct_of_wall": 592.5469017881243,
+        "cpu_pct_per_vcpu": 74.06836272351553,
+        "max_rss_kb": 331512
+      },
+      "server_cpu": {
+        "user_cpu_ms": 14730.0,
+        "sys_cpu_ms": 1830.0,
+        "total_cpu_ms": 16560.0,
+        "cpu_pct_of_wall": 551.6862404039722,
+        "cpu_pct_per_vcpu": 68.96078005049652,
+        "max_rss_kb": 331512
+      },
+      "client_cpu": {
+        "user_cpu_ms": 609.3539999999998,
+        "sys_cpu_ms": 617.163,
+        "total_cpu_ms": 1226.5169999999998,
+        "cpu_pct_of_wall": 40.86066138415209,
+        "cpu_pct_per_vcpu": 5.107582673019011,
+        "max_rss_kb": 285592
+      },
+      "smp_exits": {
+        "host_calls": 169,
+        "vm_exits": 57274,
+        "virtq_notify_exits": 26606,
+        "halt_exits": 169,
+        "start_vcpu_exits": 0,
+        "send_ipi_exits": 14897,
+        "park_vcpu_exits": 15602,
+        "kick_eintr_exits": 1,
+        "scalar_out_retirements": 0,
+        "signal_msis": 14334,
+        "coalesced_ipis": 1102,
+        "dormant_ap_epochs": 0
+      }
+    }
+  ],
+  "native_comparison": {
+    "pg_version": "PostgreSQL 17.4 on x86_64-pc-linux-gnu",
+    "postgres_binary": ".build/native-pg17/bin/postgres",
+    "cold_boot": [
+      {
+        "vcpus": 1,
+        "iterations": 3,
+        "latency": {
+          "samples": 3,
+          "min_ms": 16.680037,
+          "p50_ms": 16.697993,
+          "p95_ms": 16.914509,
+          "p99_ms": 16.914509,
+          "max_ms": 16.914509,
+          "mean_ms": 16.764179666666667
+        },
+        "step_turns_mean": 0.0,
+        "process_cpu": {
+          "user_cpu_ms": 26.95499999995809,
+          "sys_cpu_ms": 102.96599999999853,
+          "total_cpu_ms": 129.92099999995662,
+          "cpu_pct_of_wall": 87.43321600935668,
+          "cpu_pct_per_vcpu": 87.43321600935668,
+          "max_rss_kb": 417668
+        },
+        "smp_exits": null
+      },
+      {
+        "vcpus": 2,
+        "iterations": 3,
+        "latency": {
+          "samples": 3,
+          "min_ms": 17.036158,
+          "p50_ms": 17.155809,
+          "p95_ms": 17.233954,
+          "p99_ms": 17.233954,
+          "max_ms": 17.233954,
+          "mean_ms": 17.14197366666667
+        },
+        "step_turns_mean": 0.0,
+        "process_cpu": {
+          "user_cpu_ms": 33.595000000001164,
+          "sys_cpu_ms": 99.35400000000118,
+          "total_cpu_ms": 132.94900000000234,
+          "cpu_pct_of_wall": 87.49682776367843,
+          "cpu_pct_per_vcpu": 43.74841388183921,
+          "max_rss_kb": 417668
+        },
+        "smp_exits": null
+      },
+      {
+        "vcpus": 4,
+        "iterations": 3,
+        "latency": {
+          "samples": 3,
+          "min_ms": 17.057524,
+          "p50_ms": 17.066906,
+          "p95_ms": 18.332753,
+          "p99_ms": 18.332753,
+          "max_ms": 18.332753,
+          "mean_ms": 17.48572766666667
+        },
+        "step_turns_mean": 0.0,
+        "process_cpu": {
+          "user_cpu_ms": 16.5679999999993,
+          "sys_cpu_ms": 115.36699999999837,
+          "total_cpu_ms": 131.93499999999767,
+          "cpu_pct_of_wall": 87.34537655502967,
+          "cpu_pct_per_vcpu": 21.83634413875742,
+          "max_rss_kb": 417668
+        },
+        "smp_exits": null
+      },
+      {
+        "vcpus": 6,
+        "iterations": 3,
+        "latency": {
+          "samples": 3,
+          "min_ms": 16.803675,
+          "p50_ms": 17.195424,
+          "p95_ms": 17.547638,
+          "p99_ms": 17.547638,
+          "max_ms": 17.547638,
+          "mean_ms": 17.182245666666667
+        },
+        "step_turns_mean": 0.0,
+        "process_cpu": {
+          "user_cpu_ms": 27.34800000002724,
+          "sys_cpu_ms": 102.11999999999898,
+          "total_cpu_ms": 129.46800000002622,
+          "cpu_pct_of_wall": 86.7239038537613,
+          "cpu_pct_per_vcpu": 14.453983975626883,
+          "max_rss_kb": 417668
+        },
+        "smp_exits": null
+      },
+      {
+        "vcpus": 7,
+        "iterations": 3,
+        "latency": {
+          "samples": 3,
+          "min_ms": 16.567217,
+          "p50_ms": 16.729515,
+          "p95_ms": 16.969552,
+          "p99_ms": 16.969552,
+          "max_ms": 16.969552,
+          "mean_ms": 16.755428
+        },
+        "step_turns_mean": 0.0,
+        "process_cpu": {
+          "user_cpu_ms": 20.592999999964377,
+          "sys_cpu_ms": 104.38799999999901,
+          "total_cpu_ms": 124.98099999996339,
+          "cpu_pct_of_wall": 85.83698179364889,
+          "cpu_pct_per_vcpu": 12.262425970521269,
+          "max_rss_kb": 417668
+        },
+        "smp_exits": null
+      },
+      {
+        "vcpus": 8,
+        "iterations": 3,
+        "latency": {
+          "samples": 3,
+          "min_ms": 16.431376,
+          "p50_ms": 16.622202,
+          "p95_ms": 16.633432,
+          "p99_ms": 16.633432,
+          "max_ms": 16.633432,
+          "mean_ms": 16.562336666666667
+        },
+        "step_turns_mean": 0.0,
+        "process_cpu": {
+          "user_cpu_ms": 22.480999999999767,
+          "sys_cpu_ms": 101.5010000000002,
+          "total_cpu_ms": 123.98199999999997,
+          "cpu_pct_of_wall": 85.350914576265,
+          "cpu_pct_per_vcpu": 10.668864322033125,
+          "max_rss_kb": 417668
+        },
+        "smp_exits": null
+      }
+    ],
+    "parallel_queries": [
+      {
+        "query_name": "parallel-agg",
+        "vcpus": 1,
+        "workers_planned": 0,
+        "workers_launched": 0,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 324.625832,
+          "p50_ms": 326.108101,
+          "p95_ms": 329.53733,
+          "p99_ms": 329.53733,
+          "max_ms": 329.53733,
+          "mean_ms": 326.512465
+        },
+        "rows_per_sec": 1837434.1165488942,
+        "speedup_vs_1vcpu": 1.0,
+        "result_digest": "0x8b52ed594e44de67",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1630.0970000000088,
+          "sys_cpu_ms": 2.0969999999997526,
+          "total_cpu_ms": 1632.1940000000086,
+          "cpu_pct_of_wall": 99.96829801421406,
+          "cpu_pct_per_vcpu": 99.96829801421406,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 1630.0,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 1630.0,
+          "cpu_pct_of_wall": 99.83392033248992,
+          "cpu_pct_per_vcpu": 99.83392033248992,
+          "max_rss_kb": 129168
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 2.3270000000002256,
+          "total_cpu_ms": 2.3270000000002256,
+          "cpu_pct_of_wall": 0.14252363964032305,
+          "cpu_pct_per_vcpu": 0.14252363964032305,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "query_name": "parallel-hash-join",
+        "vcpus": 1,
+        "workers_planned": 0,
+        "workers_launched": 0,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 370.18058,
+          "p50_ms": 370.71035,
+          "p95_ms": 372.164953,
+          "p99_ms": 372.164953,
+          "max_ms": 372.164953,
+          "mean_ms": 370.90463639999996
+        },
+        "rows_per_sec": 1617521.4042105316,
+        "speedup_vs_1vcpu": 1.0,
+        "result_digest": "0x84f6dce2a1f6dd6c",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1860.109999999986,
+          "sys_cpu_ms": 2.04399999999805,
+          "total_cpu_ms": 1862.153999999984,
+          "cpu_pct_of_wall": 100.40246509787443,
+          "cpu_pct_per_vcpu": 100.40246509787443,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 1860.0,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 1860.0,
+          "cpu_pct_of_wall": 100.28632706105296,
+          "cpu_pct_per_vcpu": 100.28632706105296,
+          "max_rss_kb": 129296
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.2680000000000291,
+          "sys_cpu_ms": 2.0219999999999345,
+          "total_cpu_ms": 2.2899999999999636,
+          "cpu_pct_of_wall": 0.12347080052140194,
+          "cpu_pct_per_vcpu": 0.12347080052140194,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "query_name": "parallel-agg",
+        "vcpus": 2,
+        "workers_planned": 1,
+        "workers_launched": 1,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 171.137681,
+          "p50_ms": 171.911616,
+          "p95_ms": 172.380479,
+          "p99_ms": 172.380479,
+          "max_ms": 172.380479,
+          "mean_ms": 171.735235
+        },
+        "rows_per_sec": 3493228.4441966745,
+        "speedup_vs_1vcpu": 1.896952100083801,
+        "result_digest": "0x8b52ed594e44de67",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1660.9340000000084,
+          "sys_cpu_ms": 40.83300000000236,
+          "total_cpu_ms": 1701.7670000000107,
+          "cpu_pct_of_wall": 198.15536299317597,
+          "cpu_pct_per_vcpu": 99.07768149658799,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 1660.0,
+          "sys_cpu_ms": 40.0,
+          "total_cpu_ms": 1700.0,
+          "cpu_pct_of_wall": 197.94961183781155,
+          "cpu_pct_per_vcpu": 98.97480591890577,
+          "max_rss_kb": 129900
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.9780000000000655,
+          "sys_cpu_ms": 0.8720000000002983,
+          "total_cpu_ms": 1.8500000000003638,
+          "cpu_pct_of_wall": 0.21541575405883728,
+          "cpu_pct_per_vcpu": 0.10770787702941864,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "query_name": "parallel-hash-join",
+        "vcpus": 2,
+        "workers_planned": 1,
+        "workers_launched": 1,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 195.947808,
+          "p50_ms": 196.597684,
+          "p95_ms": 197.717848,
+          "p99_ms": 197.717848,
+          "max_ms": 197.717848,
+          "mean_ms": 196.74835080000003
+        },
+        "rows_per_sec": 3049174.8322560755,
+        "speedup_vs_1vcpu": 1.8856292834049868,
+        "result_digest": "0x84f6dce2a1f6dd6c",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1880.9469999999856,
+          "sys_cpu_ms": 60.84400000000096,
+          "total_cpu_ms": 1941.7909999999865,
+          "cpu_pct_of_wall": 197.36200822337716,
+          "cpu_pct_per_vcpu": 98.68100411168858,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 1880.0,
+          "sys_cpu_ms": 60.0,
+          "total_cpu_ms": 1940.0,
+          "cpu_pct_of_wall": 197.17997248589288,
+          "cpu_pct_per_vcpu": 98.58998624294644,
+          "max_rss_kb": 130156
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1.0230000000001382,
+          "sys_cpu_ms": 0.9130000000004657,
+          "total_cpu_ms": 1.936000000000604,
+          "cpu_pct_of_wall": 0.19677341584165342,
+          "cpu_pct_per_vcpu": 0.09838670792082671,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "query_name": "parallel-agg",
+        "vcpus": 4,
+        "workers_planned": 3,
+        "workers_launched": 3,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 90.59975,
+          "p50_ms": 93.179158,
+          "p95_ms": 93.920117,
+          "p99_ms": 93.920117,
+          "max_ms": 93.920117,
+          "mean_ms": 92.8730014
+        },
+        "rows_per_sec": 6458692.268876892,
+        "speedup_vs_1vcpu": 3.4997966068764,
+        "result_digest": "0x8b52ed594e44de67",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1740.9130000000005,
+          "sys_cpu_ms": 90.84200000000055,
+          "total_cpu_ms": 1831.755000000001,
+          "cpu_pct_of_wall": 394.35806189921993,
+          "cpu_pct_per_vcpu": 98.58951547480498,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 1740.0,
+          "sys_cpu_ms": 90.0,
+          "total_cpu_ms": 1830.0,
+          "cpu_pct_of_wall": 393.98022840149036,
+          "cpu_pct_per_vcpu": 98.49505710037259,
+          "max_rss_kb": 129740
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.9549999999999272,
+          "sys_cpu_ms": 0.8810000000003129,
+          "total_cpu_ms": 1.83600000000024,
+          "cpu_pct_of_wall": 0.3952719668553175,
+          "cpu_pct_per_vcpu": 0.09881799171382938,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "query_name": "parallel-hash-join",
+        "vcpus": 4,
+        "workers_planned": 3,
+        "workers_launched": 3,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 101.189698,
+          "p50_ms": 107.542227,
+          "p95_ms": 118.767079,
+          "p99_ms": 118.767079,
+          "max_ms": 118.767079,
+          "mean_ms": 110.1583372
+        },
+        "rows_per_sec": 5445430.971391807,
+        "speedup_vs_1vcpu": 3.4471143135244913,
+        "result_digest": "0x84f6dce2a1f6dd6c",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 2100.0709999999963,
+          "sys_cpu_ms": 81.8060000000005,
+          "total_cpu_ms": 2181.8769999999968,
+          "cpu_pct_of_wall": 396.0420197189141,
+          "cpu_pct_per_vcpu": 99.01050492972853,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 2100.0,
+          "sys_cpu_ms": 80.0,
+          "total_cpu_ms": 2180.0,
+          "cpu_pct_of_wall": 395.7013172544713,
+          "cpu_pct_per_vcpu": 98.92532931361782,
+          "max_rss_kb": 130124
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 1.9860000000007858,
+          "total_cpu_ms": 1.9860000000007858,
+          "cpu_pct_of_wall": 0.3604875303062802,
+          "cpu_pct_per_vcpu": 0.09012188257657006,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "query_name": "parallel-agg",
+        "vcpus": 6,
+        "workers_planned": 5,
+        "workers_launched": 5,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 79.864731,
+          "p50_ms": 80.903265,
+          "p95_ms": 95.261134,
+          "p99_ms": 95.261134,
+          "max_ms": 95.261134,
+          "mean_ms": 83.5431668
+        },
+        "rows_per_sec": 7179601.316738881,
+        "speedup_vs_1vcpu": 4.030839806032549,
+        "result_digest": "0x8b52ed594e44de67",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 2331.6149999999907,
+          "sys_cpu_ms": 110.07200000000012,
+          "total_cpu_ms": 2441.686999999991,
+          "cpu_pct_of_wall": 584.3446400088047,
+          "cpu_pct_per_vcpu": 97.39077333480078,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 2330.0,
+          "sys_cpu_ms": 110.0,
+          "total_cpu_ms": 2440.0,
+          "cpu_pct_of_wall": 583.9409070947623,
+          "cpu_pct_per_vcpu": 97.32348451579372,
+          "max_rss_kb": 129744
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1.764999999999418,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 1.764999999999418,
+          "cpu_pct_of_wall": 0.42239987746799823,
+          "cpu_pct_per_vcpu": 0.0703999795779997,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "query_name": "parallel-hash-join",
+        "vcpus": 6,
+        "workers_planned": 5,
+        "workers_launched": 5,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 89.656928,
+          "p50_ms": 90.501573,
+          "p95_ms": 95.732834,
+          "p99_ms": 95.732834,
+          "max_ms": 95.732834,
+          "mean_ms": 91.43362020000001
+        },
+        "rows_per_sec": 6560230.225944126,
+        "speedup_vs_1vcpu": 4.096175764812398,
+        "result_digest": "0x84f6dce2a1f6dd6c",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 2541.7460000000137,
+          "sys_cpu_ms": 130.0,
+          "total_cpu_ms": 2671.7460000000137,
+          "cpu_pct_of_wall": 584.2422955081802,
+          "cpu_pct_per_vcpu": 97.37371591803003,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 2540.0,
+          "sys_cpu_ms": 130.0,
+          "total_cpu_ms": 2670.0,
+          "cpu_pct_of_wall": 583.8604901090272,
+          "cpu_pct_per_vcpu": 97.31008168483787,
+          "max_rss_kb": 130128
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1.734999999998763,
+          "sys_cpu_ms": 0.09799999999995634,
+          "total_cpu_ms": 1.8329999999987194,
+          "cpu_pct_of_wall": 0.40083006680490607,
+          "cpu_pct_per_vcpu": 0.06680501113415101,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "query_name": "parallel-agg",
+        "vcpus": 7,
+        "workers_planned": 6,
+        "workers_launched": 6,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 76.707356,
+          "p50_ms": 78.277021,
+          "p95_ms": 84.933479,
+          "p99_ms": 84.933479,
+          "max_ms": 84.933479,
+          "mean_ms": 79.41345940000001
+        },
+        "rows_per_sec": 7552971.044117002,
+        "speedup_vs_1vcpu": 4.166077053443308,
+        "result_digest": "0x8b52ed594e44de67",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 2430.0750000000116,
+          "sys_cpu_ms": 131.6730000000025,
+          "total_cpu_ms": 2561.748000000014,
+          "cpu_pct_of_wall": 644.960282210825,
+          "cpu_pct_per_vcpu": 92.137183172975,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 2430.0,
+          "sys_cpu_ms": 130.0,
+          "total_cpu_ms": 2560.0,
+          "cpu_pct_of_wall": 644.5201957646509,
+          "cpu_pct_per_vcpu": 92.07431368066442,
+          "max_rss_kb": 128244
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 1.8209999999999127,
+          "total_cpu_ms": 1.8209999999999127,
+          "cpu_pct_of_wall": 0.45846534237788006,
+          "cpu_pct_per_vcpu": 0.06549504891112572,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "query_name": "parallel-hash-join",
+        "vcpus": 7,
+        "workers_planned": 6,
+        "workers_launched": 6,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 84.702963,
+          "p50_ms": 86.947215,
+          "p95_ms": 91.732018,
+          "p99_ms": 91.732018,
+          "max_ms": 91.732018,
+          "mean_ms": 87.187383
+        },
+        "rows_per_sec": 6879754.290034181,
+        "speedup_vs_1vcpu": 4.263625350162164,
+        "result_digest": "0x84f6dce2a1f6dd6c",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 2730.0,
+          "sys_cpu_ms": 71.66900000000169,
+          "total_cpu_ms": 2801.6690000000017,
+          "cpu_pct_of_wall": 642.4931440668597,
+          "cpu_pct_per_vcpu": 91.78473486669425,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 2730.0,
+          "sys_cpu_ms": 70.0,
+          "total_cpu_ms": 2800.0,
+          "cpu_pct_of_wall": 642.1104004031904,
+          "cpu_pct_per_vcpu": 91.73005720045578,
+          "max_rss_kb": 128628
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.011999999998806743,
+          "sys_cpu_ms": 1.7999999999992724,
+          "total_cpu_ms": 1.8119999999980791,
+          "cpu_pct_of_wall": 0.4155371591176241,
+          "cpu_pct_per_vcpu": 0.05936245130251773,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "query_name": "parallel-agg",
+        "vcpus": 8,
+        "workers_planned": 7,
+        "workers_launched": 7,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 72.24058,
+          "p50_ms": 74.313163,
+          "p95_ms": 80.008827,
+          "p99_ms": 80.008827,
+          "max_ms": 80.008827,
+          "mean_ms": 75.79563879999999
+        },
+        "rows_per_sec": 7913498.017430023,
+        "speedup_vs_1vcpu": 4.388295260692914,
+        "result_digest": "0x8b52ed594e44de67",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 2650.857000000018,
+          "sys_cpu_ms": 100.83000000000175,
+          "total_cpu_ms": 2751.68700000002,
+          "cpu_pct_of_wall": 725.8489873029375,
+          "cpu_pct_per_vcpu": 90.73112341286719,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 2650.0,
+          "sys_cpu_ms": 100.0,
+          "total_cpu_ms": 2750.0,
+          "cpu_pct_of_wall": 725.4039849310855,
+          "cpu_pct_per_vcpu": 90.67549811638568,
+          "max_rss_kb": 129320
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.908000000001266,
+          "sys_cpu_ms": 0.8799999999991996,
+          "total_cpu_ms": 1.7880000000004657,
+          "cpu_pct_of_wall": 0.4716444818389522,
+          "cpu_pct_per_vcpu": 0.058955560229869024,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "query_name": "parallel-hash-join",
+        "vcpus": 8,
+        "workers_planned": 7,
+        "workers_launched": 7,
+        "rows_scanned": 600000,
+        "iterations": 5,
+        "latency": {
+          "samples": 5,
+          "min_ms": 80.180816,
+          "p50_ms": 81.435367,
+          "p95_ms": 87.415319,
+          "p99_ms": 87.415319,
+          "max_ms": 87.415319,
+          "mean_ms": 82.8257452
+        },
+        "rows_per_sec": 7242069.791754163,
+        "speedup_vs_1vcpu": 4.5522033442791505,
+        "result_digest": "0x84f6dce2a1f6dd6c",
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 2890.0,
+          "sys_cpu_ms": 191.65400000000227,
+          "total_cpu_ms": 3081.6540000000023,
+          "cpu_pct_of_wall": 743.9184447346133,
+          "cpu_pct_per_vcpu": 92.98980559182667,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 2890.0,
+          "sys_cpu_ms": 190.0,
+          "total_cpu_ms": 3080.0,
+          "cpu_pct_of_wall": 743.5191652867608,
+          "cpu_pct_per_vcpu": 92.9398956608451,
+          "max_rss_kb": 129960
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 1.72400000000016,
+          "total_cpu_ms": 1.72400000000016,
+          "cpu_pct_of_wall": 0.4161776106995112,
+          "cpu_pct_per_vcpu": 0.0520222013374389,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      }
+    ],
+    "concurrent_tps": [
+      {
+        "workload": "pgbench-select",
+        "vcpus": 1,
+        "clients": 4,
+        "total_transactions": 16,
+        "wall_ms": 359.79756299999997,
+        "tps": 44.46945072832525,
+        "speedup_vs_1vcpu": 1.0,
+        "tx_latency": {
+          "samples": 16,
+          "min_ms": 86.885457,
+          "p50_ms": 87.571563,
+          "p95_ms": 97.515678,
+          "p99_ms": 97.515678,
+          "max_ms": 97.515678,
+          "mean_ms": 88.7234403125
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1421.5040000000154,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 1421.5040000000154,
+          "cpu_pct_of_wall": 395.0843880507371,
+          "cpu_pct_per_vcpu": 395.0843880507371,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 1420.0,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 1420.0,
+          "cpu_pct_of_wall": 394.6663752138866,
+          "cpu_pct_per_vcpu": 394.6663752138866,
+          "max_rss_kb": 251608
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1.5839999999998327,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 1.5839999999998327,
+          "cpu_pct_of_wall": 0.44024756221037353,
+          "cpu_pct_per_vcpu": 0.44024756221037353,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb",
+        "vcpus": 1,
+        "clients": 8,
+        "total_transactions": 320,
+        "wall_ms": 8.935299,
+        "tps": 35813.01532271052,
+        "speedup_vs_1vcpu": 1.0,
+        "tx_latency": {
+          "samples": 320,
+          "min_ms": 0.124428,
+          "p50_ms": 0.977213,
+          "p95_ms": 2.672776,
+          "p99_ms": 3.863993,
+          "max_ms": 3.901024,
+          "mean_ms": 1.176323296875
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1.0640000000130385,
+          "sys_cpu_ms": 5.004000000000815,
+          "total_cpu_ms": 6.068000000013853,
+          "cpu_pct_of_wall": 67.91043030584486,
+          "cpu_pct_per_vcpu": 67.91043030584486,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 0.0,
+          "cpu_pct_of_wall": 0.0,
+          "cpu_pct_per_vcpu": 0.0,
+          "max_rss_kb": 259944
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1.0949999999993452,
+          "sys_cpu_ms": 5.028999999999996,
+          "total_cpu_ms": 6.1239999999993415,
+          "cpu_pct_of_wall": 68.53715807382989,
+          "cpu_pct_per_vcpu": 68.53715807382989,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb-steady",
+        "vcpus": 1,
+        "clients": 8,
+        "total_transactions": 315520,
+        "wall_ms": 3002.005859,
+        "tps": 105103.05936081786,
+        "speedup_vs_1vcpu": 1.0,
+        "tx_latency": {
+          "samples": 315520,
+          "min_ms": 0.053557,
+          "p50_ms": 0.444678,
+          "p95_ms": 0.815548,
+          "p99_ms": 1.19525,
+          "max_ms": 2.903422,
+          "mean_ms": 0.4525103883081896
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 14456.043000000005,
+          "sys_cpu_ms": 3755.8410000000003,
+          "total_cpu_ms": 18211.884000000005,
+          "cpu_pct_of_wall": 606.6571770804798,
+          "cpu_pct_per_vcpu": 606.6571770804798,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 12700.0,
+          "sys_cpu_ms": 1990.0,
+          "total_cpu_ms": 14690.0,
+          "cpu_pct_of_wall": 489.33948466354406,
+          "cpu_pct_per_vcpu": 489.33948466354406,
+          "max_rss_kb": 398916
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1756.031,
+          "sys_cpu_ms": 1765.835,
+          "total_cpu_ms": 3521.866,
+          "cpu_pct_of_wall": 117.31709281783918,
+          "cpu_pct_per_vcpu": 117.31709281783918,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-select",
+        "vcpus": 2,
+        "clients": 4,
+        "total_transactions": 16,
+        "wall_ms": 330.465997,
+        "tps": 48.416478988003114,
+        "speedup_vs_1vcpu": 1.0887581968077642,
+        "tx_latency": {
+          "samples": 16,
+          "min_ms": 45.884212,
+          "p50_ms": 56.174545,
+          "p95_ms": 118.579097,
+          "p99_ms": 118.579097,
+          "max_ms": 118.579097,
+          "mean_ms": 68.756068375
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1620.9869999999937,
+          "sys_cpu_ms": 40.88100000000122,
+          "total_cpu_ms": 1661.867999999995,
+          "cpu_pct_of_wall": 502.88623189271567,
+          "cpu_pct_per_vcpu": 251.44311594635784,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 1620.0,
+          "sys_cpu_ms": 40.0,
+          "total_cpu_ms": 1660.0,
+          "cpu_pct_of_wall": 502.3209695005323,
+          "cpu_pct_per_vcpu": 251.16048475026616,
+          "max_rss_kb": 252732
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1.0279999999993379,
+          "sys_cpu_ms": 0.9180000000005748,
+          "total_cpu_ms": 1.9459999999999127,
+          "cpu_pct_of_wall": 0.5888654256915614,
+          "cpu_pct_per_vcpu": 0.2944327128457807,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb",
+        "vcpus": 2,
+        "clients": 8,
+        "total_transactions": 320,
+        "wall_ms": 8.353861,
+        "tps": 38305.64094853864,
+        "speedup_vs_1vcpu": 1.0696011101932388,
+        "tx_latency": {
+          "samples": 320,
+          "min_ms": 0.127178,
+          "p50_ms": 0.812648,
+          "p95_ms": 2.676079,
+          "p99_ms": 3.20139,
+          "max_ms": 3.674991,
+          "mean_ms": 1.0290337875
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1.3650000000197906,
+          "sys_cpu_ms": 5.425999999999476,
+          "total_cpu_ms": 6.791000000019267,
+          "cpu_pct_of_wall": 81.29175240070748,
+          "cpu_pct_per_vcpu": 40.64587620035374,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 0.0,
+          "cpu_pct_of_wall": 0.0,
+          "cpu_pct_per_vcpu": 0.0,
+          "max_rss_kb": 259612
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1.3449999999993452,
+          "sys_cpu_ms": 5.40900000000056,
+          "total_cpu_ms": 6.753999999999905,
+          "cpu_pct_of_wall": 80.84884342700825,
+          "cpu_pct_per_vcpu": 40.424421713504124,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb-steady",
+        "vcpus": 2,
+        "clients": 8,
+        "total_transactions": 208872,
+        "wall_ms": 3001.699236,
+        "tps": 69584.58645521673,
+        "speedup_vs_1vcpu": 0.6620605230560747,
+        "tx_latency": {
+          "samples": 208872,
+          "min_ms": 0.055212,
+          "p50_ms": 0.634195,
+          "p95_ms": 1.185461,
+          "p99_ms": 1.632374,
+          "max_ms": 5.008764,
+          "mean_ms": 0.6404991395735187
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 15190.027999999991,
+          "sys_cpu_ms": 3413.4119999999966,
+          "total_cpu_ms": 18603.439999999988,
+          "cpu_pct_of_wall": 619.7636251122392,
+          "cpu_pct_per_vcpu": 309.8818125561196,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 13880.0,
+          "sys_cpu_ms": 2050.0,
+          "total_cpu_ms": 15930.0,
+          "cpu_pct_of_wall": 530.6994054883386,
+          "cpu_pct_per_vcpu": 265.3497027441693,
+          "max_rss_kb": 338732
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1309.9040000000005,
+          "sys_cpu_ms": 1363.530999999999,
+          "total_cpu_ms": 2673.4349999999995,
+          "cpu_pct_of_wall": 89.06405305158293,
+          "cpu_pct_per_vcpu": 44.532026525791466,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-select",
+        "vcpus": 4,
+        "clients": 4,
+        "total_transactions": 16,
+        "wall_ms": 261.460038,
+        "tps": 61.1948201430308,
+        "speedup_vs_1vcpu": 1.376109197230362,
+        "tx_latency": {
+          "samples": 16,
+          "min_ms": 59.151037,
+          "p50_ms": 63.280184,
+          "p95_ms": 68.979923,
+          "p99_ms": 68.979923,
+          "max_ms": 68.979923,
+          "mean_ms": 64.02849425
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1890.0,
+          "sys_cpu_ms": 51.66299999999683,
+          "total_cpu_ms": 1941.6629999999968,
+          "cpu_pct_of_wall": 742.623237896109,
+          "cpu_pct_per_vcpu": 185.65580947402725,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 1890.0,
+          "sys_cpu_ms": 50.0,
+          "total_cpu_ms": 1940.0,
+          "cpu_pct_of_wall": 741.9871942342486,
+          "cpu_pct_per_vcpu": 185.49679855856215,
+          "max_rss_kb": 251968
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 1.7330000000001746,
+          "total_cpu_ms": 1.7330000000001746,
+          "cpu_pct_of_wall": 0.6628163956742692,
+          "cpu_pct_per_vcpu": 0.1657040989185673,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb",
+        "vcpus": 4,
+        "clients": 8,
+        "total_transactions": 320,
+        "wall_ms": 8.023843,
+        "tps": 39881.139249608954,
+        "speedup_vs_1vcpu": 1.1135934489246615,
+        "tx_latency": {
+          "samples": 320,
+          "min_ms": 0.118641,
+          "p50_ms": 0.663189,
+          "p95_ms": 2.777509,
+          "p99_ms": 3.844909,
+          "max_ms": 4.144446,
+          "mean_ms": 0.978937021875
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 0.28800000000046566,
+          "sys_cpu_ms": 5.297999999998865,
+          "total_cpu_ms": 5.585999999999331,
+          "cpu_pct_of_wall": 69.61751370259029,
+          "cpu_pct_per_vcpu": 17.40437842564757,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 0.0,
+          "cpu_pct_of_wall": 0.0,
+          "cpu_pct_per_vcpu": 0.0,
+          "max_rss_kb": 259788
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.4070000000001528,
+          "sys_cpu_ms": 5.155000000000655,
+          "total_cpu_ms": 5.562000000000808,
+          "cpu_pct_of_wall": 69.31840515823662,
+          "cpu_pct_per_vcpu": 17.329601289559154,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb-steady",
+        "vcpus": 4,
+        "clients": 8,
+        "total_transactions": 313408,
+        "wall_ms": 3001.164121,
+        "tps": 104428.81074280309,
+        "speedup_vs_1vcpu": 0.9935848811431828,
+        "tx_latency": {
+          "samples": 313408,
+          "min_ms": 0.064685,
+          "p50_ms": 0.441608,
+          "p95_ms": 0.828582,
+          "p99_ms": 1.193825,
+          "max_ms": 4.886749,
+          "mean_ms": 0.45214047425081677
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 14416.926000000007,
+          "sys_cpu_ms": 3821.584999999999,
+          "total_cpu_ms": 18238.511000000006,
+          "cpu_pct_of_wall": 607.7145489105361,
+          "cpu_pct_per_vcpu": 151.92863722763403,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 12670.0,
+          "sys_cpu_ms": 2070.0,
+          "total_cpu_ms": 14740.0,
+          "cpu_pct_of_wall": 491.14275013685597,
+          "cpu_pct_per_vcpu": 122.78568753421399,
+          "max_rss_kb": 412596
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1746.891999999999,
+          "sys_cpu_ms": 1751.612,
+          "total_cpu_ms": 3498.503999999999,
+          "cpu_pct_of_wall": 116.57156553085419,
+          "cpu_pct_per_vcpu": 29.142891382713547,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-select",
+        "vcpus": 6,
+        "clients": 4,
+        "total_transactions": 16,
+        "wall_ms": 266.259381,
+        "tps": 60.0917794517069,
+        "speedup_vs_1vcpu": 1.3513047376911012,
+        "tx_latency": {
+          "samples": 16,
+          "min_ms": 62.221902,
+          "p50_ms": 62.834441,
+          "p95_ms": 78.612974,
+          "p99_ms": 78.612974,
+          "max_ms": 78.612974,
+          "mean_ms": 65.4682535625
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1880.859999999986,
+          "sys_cpu_ms": 40.81000000000131,
+          "total_cpu_ms": 1921.6699999999873,
+          "cpu_pct_of_wall": 721.7285613685052,
+          "cpu_pct_per_vcpu": 120.28809356141754,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 1880.0,
+          "sys_cpu_ms": 40.0,
+          "total_cpu_ms": 1920.0,
+          "cpu_pct_of_wall": 721.1013534204828,
+          "cpu_pct_per_vcpu": 120.18355890341381,
+          "max_rss_kb": 253680
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.9050000000006548,
+          "sys_cpu_ms": 0.8520000000007713,
+          "total_cpu_ms": 1.757000000001426,
+          "cpu_pct_of_wall": 0.659882853104592,
+          "cpu_pct_per_vcpu": 0.10998047551743201,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb",
+        "vcpus": 6,
+        "clients": 8,
+        "total_transactions": 320,
+        "wall_ms": 7.619988,
+        "tps": 41994.81678973773,
+        "speedup_vs_1vcpu": 1.1726132639578961,
+        "tx_latency": {
+          "samples": 320,
+          "min_ms": 0.126661,
+          "p50_ms": 0.747807,
+          "p95_ms": 2.233197,
+          "p99_ms": 2.429181,
+          "max_ms": 2.50049,
+          "mean_ms": 0.9515241999999999
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 2.5240000000048894,
+          "sys_cpu_ms": 3.2950000000018917,
+          "total_cpu_ms": 5.819000000006781,
+          "cpu_pct_of_wall": 76.36494965617769,
+          "cpu_pct_per_vcpu": 12.727491609362948,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 0.0,
+          "cpu_pct_of_wall": 0.0,
+          "cpu_pct_per_vcpu": 0.0,
+          "max_rss_kb": 259576
+        },
+        "client_cpu": {
+          "user_cpu_ms": 2.6520000000000437,
+          "sys_cpu_ms": 3.1630000000004657,
+          "total_cpu_ms": 5.815000000000509,
+          "cpu_pct_of_wall": 76.3124561351082,
+          "cpu_pct_per_vcpu": 12.718742689184701,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb-steady",
+        "vcpus": 6,
+        "clients": 8,
+        "total_transactions": 311672,
+        "wall_ms": 3000.497353,
+        "tps": 103873.44607665781,
+        "speedup_vs_1vcpu": 0.9883008801871428,
+        "tx_latency": {
+          "samples": 311672,
+          "min_ms": 0.055814,
+          "p50_ms": 0.441716,
+          "p95_ms": 0.829102,
+          "p99_ms": 1.181584,
+          "max_ms": 3.18721,
+          "mean_ms": 0.45265046181562674
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 14254.002999999997,
+          "sys_cpu_ms": 3940.8899999999994,
+          "total_cpu_ms": 18194.892999999996,
+          "cpu_pct_of_wall": 606.3959023929189,
+          "cpu_pct_per_vcpu": 101.06598373215314,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 12540.0,
+          "sys_cpu_ms": 2150.0,
+          "total_cpu_ms": 14690.0,
+          "cpu_pct_of_wall": 489.5855010607636,
+          "cpu_pct_per_vcpu": 81.59758351012727,
+          "max_rss_kb": 401044
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1713.9989999999998,
+          "sys_cpu_ms": 1790.889000000001,
+          "total_cpu_ms": 3504.888000000001,
+          "cpu_pct_of_wall": 116.81023469311491,
+          "cpu_pct_per_vcpu": 19.468372448852485,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-select",
+        "vcpus": 7,
+        "clients": 4,
+        "total_transactions": 16,
+        "wall_ms": 269.256261,
+        "tps": 59.422945043420924,
+        "speedup_vs_1vcpu": 1.3362644258066112,
+        "tx_latency": {
+          "samples": 16,
+          "min_ms": 53.830934,
+          "p50_ms": 63.305993,
+          "p95_ms": 78.324679,
+          "p99_ms": 78.324679,
+          "max_ms": 78.324679,
+          "mean_ms": 65.42285175
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1870.0,
+          "sys_cpu_ms": 41.779999999998836,
+          "total_cpu_ms": 1911.7799999999988,
+          "cpu_pct_of_wall": 710.0224867194448,
+          "cpu_pct_per_vcpu": 101.43178381706355,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 1870.0,
+          "sys_cpu_ms": 40.0,
+          "total_cpu_ms": 1910.0,
+          "cpu_pct_of_wall": 709.3614064558373,
+          "cpu_pct_per_vcpu": 101.33734377940532,
+          "max_rss_kb": 250280
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 1.743000000000393,
+          "total_cpu_ms": 1.743000000000393,
+          "cpu_pct_of_wall": 0.6473387075669126,
+          "cpu_pct_per_vcpu": 0.09247695822384465,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb",
+        "vcpus": 7,
+        "clients": 8,
+        "total_transactions": 320,
+        "wall_ms": 8.189062,
+        "tps": 39076.5145019051,
+        "speedup_vs_1vcpu": 1.0911260654761192,
+        "tx_latency": {
+          "samples": 320,
+          "min_ms": 0.119748,
+          "p50_ms": 0.791829,
+          "p95_ms": 2.38348,
+          "p99_ms": 3.114308,
+          "max_ms": 3.286769,
+          "mean_ms": 0.991148434375
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 5.528999999980442,
+          "sys_cpu_ms": 1.275999999998021,
+          "total_cpu_ms": 6.804999999978463,
+          "cpu_pct_of_wall": 83.09865037019458,
+          "cpu_pct_per_vcpu": 11.871235767170655,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 0.0,
+          "cpu_pct_of_wall": 0.0,
+          "cpu_pct_per_vcpu": 0.0,
+          "max_rss_kb": 256392
+        },
+        "client_cpu": {
+          "user_cpu_ms": 5.520999999998821,
+          "sys_cpu_ms": 1.268000000000029,
+          "total_cpu_ms": 6.78899999999885,
+          "cpu_pct_of_wall": 82.903267797934,
+          "cpu_pct_per_vcpu": 11.84332397113343,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb-steady",
+        "vcpus": 7,
+        "clients": 8,
+        "total_transactions": 314208,
+        "wall_ms": 3000.99234,
+        "tps": 104701.36688186282,
+        "speedup_vs_1vcpu": 0.9961781085974288,
+        "tx_latency": {
+          "samples": 314208,
+          "min_ms": 0.06502,
+          "p50_ms": 0.436178,
+          "p95_ms": 0.833305,
+          "p99_ms": 1.205582,
+          "max_ms": 2.966982,
+          "mean_ms": 0.44920262459899174
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 14226.24900000001,
+          "sys_cpu_ms": 4026.8910000000033,
+          "total_cpu_ms": 18253.140000000014,
+          "cpu_pct_of_wall": 608.2368074288393,
+          "cpu_pct_per_vcpu": 86.89097248983418,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 12480.0,
+          "sys_cpu_ms": 2270.0,
+          "total_cpu_ms": 14750.0,
+          "cpu_pct_of_wall": 491.5040869447871,
+          "cpu_pct_per_vcpu": 70.21486956354101,
+          "max_rss_kb": 401968
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1746.241,
+          "sys_cpu_ms": 1756.8850000000002,
+          "total_cpu_ms": 3503.126,
+          "cpu_pct_of_wall": 116.73225397169793,
+          "cpu_pct_per_vcpu": 16.676036281671134,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-select",
+        "vcpus": 8,
+        "clients": 4,
+        "total_transactions": 16,
+        "wall_ms": 274.351996,
+        "tps": 58.319240367400134,
+        "speedup_vs_1vcpu": 1.3114450350126121,
+        "tx_latency": {
+          "samples": 16,
+          "min_ms": 54.366597,
+          "p50_ms": 62.293363,
+          "p95_ms": 78.706284,
+          "p99_ms": 78.706284,
+          "max_ms": 78.706284,
+          "mean_ms": 65.3086918125
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 1920.0,
+          "sys_cpu_ms": 62.00600000000122,
+          "total_cpu_ms": 1982.0060000000012,
+          "cpu_pct_of_wall": 722.4317770226835,
+          "cpu_pct_per_vcpu": 90.30397212783544,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 1920.0,
+          "sys_cpu_ms": 60.0,
+          "total_cpu_ms": 1980.0,
+          "cpu_pct_of_wall": 721.7005995465767,
+          "cpu_pct_per_vcpu": 90.21257494332208,
+          "max_rss_kb": 252392
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 1.9969999999993888,
+          "total_cpu_ms": 1.9969999999993888,
+          "cpu_pct_of_wall": 0.7278970188353902,
+          "cpu_pct_per_vcpu": 0.09098712735442377,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb",
+        "vcpus": 8,
+        "clients": 8,
+        "total_transactions": 320,
+        "wall_ms": 8.135273,
+        "tps": 39334.88157066149,
+        "speedup_vs_1vcpu": 1.0983403998857815,
+        "tx_latency": {
+          "samples": 320,
+          "min_ms": 0.102929,
+          "p50_ms": 0.797587,
+          "p95_ms": 2.888434,
+          "p99_ms": 3.909279,
+          "max_ms": 3.990908,
+          "mean_ms": 1.03169258125
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 5.608000000000175,
+          "total_cpu_ms": 5.608000000000175,
+          "cpu_pct_of_wall": 68.93437995258641,
+          "cpu_pct_per_vcpu": 8.616797494073301,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 0.0,
+          "total_cpu_ms": 0.0,
+          "cpu_pct_of_wall": 0.0,
+          "cpu_pct_per_vcpu": 0.0,
+          "max_rss_kb": 258360
+        },
+        "client_cpu": {
+          "user_cpu_ms": 0.0,
+          "sys_cpu_ms": 5.603000000000975,
+          "total_cpu_ms": 5.603000000000975,
+          "cpu_pct_of_wall": 68.87291920014209,
+          "cpu_pct_per_vcpu": 8.609114900017762,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      },
+      {
+        "workload": "pgbench-tpcb-steady",
+        "vcpus": 8,
+        "clients": 8,
+        "total_transactions": 311040,
+        "wall_ms": 3002.315947,
+        "tps": 103600.02261280997,
+        "speedup_vs_1vcpu": 0.9856994005964377,
+        "tx_latency": {
+          "samples": 311040,
+          "min_ms": 0.058109,
+          "p50_ms": 0.443742,
+          "p95_ms": 0.836642,
+          "p99_ms": 1.207937,
+          "max_ms": 3.596187,
+          "mean_ms": 0.4549610603298611
+        },
+        "step_turns": 0,
+        "process_cpu": {
+          "user_cpu_ms": 14389.476000000024,
+          "sys_cpu_ms": 3844.342000000004,
+          "total_cpu_ms": 18233.81800000003,
+          "cpu_pct_of_wall": 607.3250890939637,
+          "cpu_pct_per_vcpu": 75.91563613674546,
+          "max_rss_kb": 417668
+        },
+        "server_cpu": {
+          "user_cpu_ms": 12620.0,
+          "sys_cpu_ms": 2100.0,
+          "total_cpu_ms": 14720.0,
+          "cpu_pct_of_wall": 490.28817285897725,
+          "cpu_pct_per_vcpu": 61.286021607372156,
+          "max_rss_kb": 410448
+        },
+        "client_cpu": {
+          "user_cpu_ms": 1769.6000000000004,
+          "sys_cpu_ms": 1744.1749999999993,
+          "total_cpu_ms": 3513.7749999999996,
+          "cpu_pct_of_wall": 117.03548400730656,
+          "cpu_pct_per_vcpu": 14.62943550091332,
+          "max_rss_kb": 285592
+        },
+        "smp_exits": null
+      }
+    ]
+  }
+}
