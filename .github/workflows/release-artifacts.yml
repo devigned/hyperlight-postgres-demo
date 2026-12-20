@@ -1,0 +1,531 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Build, verify, smoke-test, and publish prebuilt PostgreSQL 17.4 SMP artifacts
+# across Linux (x86_64 KVM & MSHV), macOS Apple Silicon (aarch64 HVF), and
+# Windows (x86_64 WHP).
+
+name: Prebuilt & Release Artifacts
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag (e.g. v0.1.0) to create or update"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Mark the published GitHub Release as a pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{
+      inputs.release_tag != '' && (
+        startsWith(inputs.release_tag, 'v') && format('refs/tags/{0}', inputs.release_tag)
+        || format('refs/tags/v{0}', inputs.release_tag)
+      ) || github.ref
+    }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') && inputs.release_tag == '' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  PG_VERSION: "17.4"
+  PG_SHA256: "c4605b73fea11963406699f949b966e5d173a7ee0ccaef8938dec0ca8a995fe7"
+
+jobs:
+  # ── 1. Reproducible Unikraft SMP elfloader Kernels (x86_64 & arm64) ─────────
+  build-smp-kernels:
+    name: SMP Kernels (x86_64 & arm64)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate release tag and target commit alignment
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          case "${INPUT_RELEASE_TAG}" in
+            v*) TAG="${INPUT_RELEASE_TAG}" ;;
+            *)  TAG="v${INPUT_RELEASE_TAG}" ;;
+          esac
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z._-]+)?$ ]]; then
+            echo "error: invalid release_tag '${INPUT_RELEASE_TAG}' (expected semver tag such as v0.1.0)" >&2
+            exit 1
+          fi
+          EXISTING_SHA="$(git ls-remote origin "refs/tags/${TAG}^{}" "refs/tags/${TAG}" | tail -n 1 | awk '{print $1}')"
+          if [[ -n "${EXISTING_SHA}" && "${EXISTING_SHA}" != "${GITHUB_SHA}" ]]; then
+            echo "error: tag ${TAG} already exists at ${EXISTING_SHA}, which differs from dispatched commit ${GITHUB_SHA}; dispatch from ref '${TAG}' or choose a new version tag" >&2
+            exit 1
+          fi
+
+      - name: Resolve pinned hyperlight-unikraft revision from Cargo.lock
+        id: hluk_pin
+        run: |
+          set -euo pipefail
+          parsed="$(awk '
+            $0 == "[[package]]" { in_pkg = 0 }
+            $0 == "name = \"hyperlight-unikraft\"" { in_pkg = 1; next }
+            in_pkg && /^source = "git\+/ {
+              s = $0
+              sub(/^source = "git\+/, "", s)
+              sub(/"$/, "", s)
+              split(s, parts, "#")
+              url = parts[1]
+              rev = parts[2]
+              sub(/\?.*$/, "", url)
+              sub(/^https:\/\/github\.com\//, "", url)
+              sub(/\.git$/, "", url)
+              print url " " rev
+              exit
+            }
+          ' Cargo.lock)"
+          repo="${parsed%% *}"
+          rev="${parsed##* }"
+          [[ "${repo}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]
+          [[ "${rev}" =~ ^[0-9a-f]{40}$ ]]
+          echo "repo=${repo}" >> "${GITHUB_OUTPUT}"
+          echo "rev=${rev}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out pinned hyperlight-unikraft with submodules
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.hluk_pin.outputs.repo }}
+          ref: ${{ steps.hluk_pin.outputs.rev }}
+          path: hluk
+          submodules: recursive
+
+      - name: Set up just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+
+      - name: Build, verify, and package SMP elfloader kernels
+        env:
+          CONTAINER_RUNTIME: docker
+        run: ./scripts/build-smp-kernels.sh --hluk-dir hluk --out-dir dist-kernels
+
+      - name: Upload verified SMP kernels
+        uses: actions/upload-artifact@v4
+        with:
+          name: smp-kernels
+          path: |
+            dist-kernels/elfloader_hyperlight-smp-x86_64
+            dist-kernels/elfloader_hyperlight-smp-arm64
+            dist-kernels/elfloader_hyperlight-smp-x86_64.tar.gz
+            dist-kernels/elfloader_hyperlight-smp-arm64.tar.gz
+          if-no-files-found: error
+
+  # ── 2. Native Parallel PostgreSQL 17.4 Initrd Builds (x86_64 & aarch64) ─────
+  build-postgres-initrd:
+    name: PostgreSQL 17.4 Initrd (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache upstream PostgreSQL source tarball
+        uses: actions/cache@v4
+        with:
+          path: .build/src
+          key: pg-src-${{ env.PG_VERSION }}-${{ env.PG_SHA256 }}
+
+      - name: Ensure cpio is installed on host
+        run: |
+          if ! command -v cpio >/dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends cpio
+          fi
+
+      - name: Build PostgreSQL 17.4 musl PIE CPIO initrd natively
+        env:
+          CONTAINER_RUNTIME: docker
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: ./scripts/build-postgres-initrd.sh
+
+      - name: Verify CPIO contents and package .cpio.tar.gz
+        env:
+          MATRIX_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          CPIO_FILE=".build/postgres17-${MATRIX_ARCH}.cpio"
+          test -s "${CPIO_FILE}"
+
+          cpio -it --quiet < "${CPIO_FILE}" > /tmp/cpio-manifest.txt
+          awk '$0 == "usr/local/pgsql/bin/postgres" || $0 == "./usr/local/pgsql/bin/postgres" { ok = 1 } END { exit !ok }' /tmp/cpio-manifest.txt
+          awk '$0 == "pgdata/PG_VERSION" || $0 == "./pgdata/PG_VERSION" { ok = 1 } END { exit !ok }' /tmp/cpio-manifest.txt
+          if [[ "${MATRIX_ARCH}" == "x86_64" ]]; then
+            awk '$0 == "usr/local/lib/libfastmem.so" || $0 == "./usr/local/lib/libfastmem.so" { ok = 1 } END { exit !ok }' /tmp/cpio-manifest.txt
+          fi
+
+          mkdir -p dist-initrd
+          tar -C .build -czf "dist-initrd/postgres17-${MATRIX_ARCH}.cpio.tar.gz" "postgres17-${MATRIX_ARCH}.cpio"
+          ls -lh "dist-initrd/postgres17-${MATRIX_ARCH}.cpio.tar.gz"
+
+      - name: Upload PostgreSQL 17.4 initrd archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgres-initrd-${{ matrix.arch }}
+          path: dist-initrd/postgres17-${{ matrix.arch }}.cpio.tar.gz
+          if-no-files-found: error
+
+  # ── 3. Cross-Platform Host Binaries (KVM, MSHV, HVF, WHP) ───────────────────
+  build-host-binaries:
+    name: Host Binary (${{ matrix.label }})
+    needs: [build-smp-kernels]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64-kvm
+            runner: ubuntu-24.04
+            os_kind: linux
+            features: kvm-smp
+            kernel_file: elfloader_hyperlight-smp-x86_64
+            archive: hyperlight-postgres-demo-linux-x86_64-kvm.tar.gz
+          - label: linux-x86_64-mshv
+            runner: ubuntu-24.04
+            os_kind: linux
+            features: mshv-smp
+            kernel_file: elfloader_hyperlight-smp-x86_64
+            archive: hyperlight-postgres-demo-linux-x86_64-mshv.tar.gz
+          - label: macos-aarch64-hvf
+            runner: macos-15
+            os_kind: macos
+            features: hvf-smp
+            kernel_file: elfloader_hyperlight-smp-arm64
+            archive: hyperlight-postgres-demo-macos-aarch64-hvf.tar.gz
+          - label: windows-x86_64-whp
+            runner: windows-2025
+            os_kind: windows
+            features: whp-smp
+            kernel_file: elfloader_hyperlight-smp-x86_64
+            archive: hyperlight-postgres-demo-windows-x86_64-whp.zip
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download verified SMP kernels
+        uses: actions/download-artifact@v4
+        with:
+          name: smp-kernels
+          path: smp-kernels
+
+      # Build Linux x86_64 binaries inside Rocky Linux 9 (glibc 2.34) so the
+      # resulting executables run cleanly on RHEL 9+, Ubuntu 22.04+, Debian 12+,
+      # and Azure Linux 3 while preserving glibc per-thread malloc arenas.
+      - name: Build and package Linux host binary (glibc 2.34 baseline)
+        if: matrix.os_kind == 'linux'
+        env:
+          FEATURES: ${{ matrix.features }}
+          KERNEL_FILE: ${{ matrix.kernel_file }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          chmod +x "smp-kernels/${KERNEL_FILE}"
+          mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git" dist-bin
+
+          docker run --rm \
+            -v "$PWD:/work" \
+            -v "$HOME/.cargo/registry:/root/.cargo/registry" \
+            -v "$HOME/.cargo/git:/root/.cargo/git" \
+            -w /work \
+            -e "FEATURES=${FEATURES}" \
+            -e "KERNEL_FILE=${KERNEL_FILE}" \
+            -e "HOST_UID=$(id -u)" \
+            -e "HOST_GID=$(id -g)" \
+            docker.io/library/rockylinux:9 bash -euo pipefail -c '
+              dnf install -y -q gcc make git ca-certificates tar gzip binutils >/dev/null
+              curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none >/dev/null
+              export PATH="/root/.cargo/bin:${PATH}"
+              rustup toolchain install
+
+              export HLUK_SMP_CPL0_ELF="/work/smp-kernels/${KERNEL_FILE}"
+              cargo build --release --locked --features "${FEATURES}"
+
+              # Verify GLIBC symbols are present and none exceed GLIBC_2.34.
+              if ! objdump -T target/release/hyperlight-postgres-demo \
+                  | awk "/GLIBC_/ { seen = 1; if (\$0 ~ /GLIBC_2\\.(3[5-9]|[4-9][0-9])/) { print; bad = 1 } } END { exit (seen && !bad) ? 0 : 1 }"; then
+                echo "error: binary failed GLIBC <= 2.34 symbol gate" >&2
+                exit 1
+              fi
+
+              rm -rf /tmp/stage
+              mkdir -p /tmp/stage
+              install -m 0755 target/release/hyperlight-postgres-demo /tmp/stage/hyperlight-postgres-demo
+              cp -f README.md LICENSE /tmp/stage/
+              tar -C /tmp/stage -czf "/work/dist-bin/'"${ARCHIVE}"'" \
+                hyperlight-postgres-demo README.md LICENSE
+              chown -R "${HOST_UID}:${HOST_GID}" /root/.cargo /work/target /work/dist-bin
+            '
+          ls -lh "dist-bin/${ARCHIVE}"
+
+      - name: Build, codesign, and package macOS Apple Silicon HVF binary
+        if: matrix.os_kind == 'macos'
+        env:
+          FEATURES: ${{ matrix.features }}
+          KERNEL_FILE: ${{ matrix.kernel_file }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          chmod +x "smp-kernels/${KERNEL_FILE}"
+          export HLUK_SMP_ARM64_ELF="$PWD/smp-kernels/${KERNEL_FILE}"
+
+          cargo build --release --locked --features "${FEATURES}"
+          codesign -f -s - --entitlements scripts/macos-entitlements.plist \
+            target/release/hyperlight-postgres-demo
+          codesign -dv --entitlements :- target/release/hyperlight-postgres-demo
+
+          mkdir -p stage dist-bin
+          install -m 0755 target/release/hyperlight-postgres-demo stage/hyperlight-postgres-demo
+          cp -f scripts/macos-entitlements.plist stage/macos-entitlements.plist
+          cp -f README.md LICENSE stage/
+          COPYFILE_DISABLE=1 tar -C stage -czf "dist-bin/${ARCHIVE}" \
+            hyperlight-postgres-demo macos-entitlements.plist README.md LICENSE
+          ls -lh "dist-bin/${ARCHIVE}"
+
+      - name: Build and package Windows x86_64 WHP binary
+        if: matrix.os_kind == 'windows'
+        shell: pwsh
+        env:
+          FEATURES: ${{ matrix.features }}
+          KERNEL_FILE: ${{ matrix.kernel_file }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install
+          if ($LASTEXITCODE -ne 0) { throw "rustup toolchain install failed" }
+
+          # Ensure hyperlight_surrogate.exe is freshly built for RustEmbed.
+          cargo clean -p hyperlight-host 2>$null
+
+          $env:HLUK_SMP_CPL0_ELF = Join-Path $PWD "smp-kernels\$env:KERNEL_FILE"
+          cargo build --release --locked --features $env:FEATURES
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+
+          New-Item -ItemType Directory -Path stage, dist-bin -Force | Out-Null
+          Copy-Item -LiteralPath target\release\hyperlight-postgres-demo.exe -Destination stage\hyperlight-postgres-demo.exe -Force
+          Copy-Item -LiteralPath README.md -Destination stage\README.md -Force
+          Copy-Item -LiteralPath LICENSE -Destination stage\LICENSE -Force
+          Compress-Archive -Path stage\* -DestinationPath "dist-bin\$env:ARCHIVE" -Force
+          Get-Item "dist-bin\$env:ARCHIVE" | Format-List Name, Length
+
+      - name: Upload host binary archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-binary-${{ matrix.label }}
+          path: dist-bin/${{ matrix.archive }}
+          if-no-files-found: error
+
+  # ── 4. Live 4-vCPU KVM Smoke Test, SHA256SUMS, & Optional GitHub Release ────
+  smoke-and-publish:
+    name: Smoke Test, SHA256SUMS, & Publish
+    needs: [build-smp-kernels, build-postgres-initrd, build-host-binaries]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all built workflow artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: incoming
+
+      - name: Assemble 8 release archives and generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp -f incoming/host-binary-linux-x86_64-kvm/hyperlight-postgres-demo-linux-x86_64-kvm.tar.gz release-assets/
+          cp -f incoming/host-binary-linux-x86_64-mshv/hyperlight-postgres-demo-linux-x86_64-mshv.tar.gz release-assets/
+          cp -f incoming/host-binary-macos-aarch64-hvf/hyperlight-postgres-demo-macos-aarch64-hvf.tar.gz release-assets/
+          cp -f incoming/host-binary-windows-x86_64-whp/hyperlight-postgres-demo-windows-x86_64-whp.zip release-assets/
+          cp -f incoming/postgres-initrd-x86_64/postgres17-x86_64.cpio.tar.gz release-assets/
+          cp -f incoming/postgres-initrd-aarch64/postgres17-aarch64.cpio.tar.gz release-assets/
+          cp -f incoming/smp-kernels/elfloader_hyperlight-smp-x86_64.tar.gz release-assets/
+          cp -f incoming/smp-kernels/elfloader_hyperlight-smp-arm64.tar.gz release-assets/
+
+          (
+            cd release-assets
+            LC_ALL=C ls -1 *.tar.gz *.zip | LC_ALL=C sort | xargs sha256sum > SHA256SUMS
+            test "$(wc -l < SHA256SUMS | tr -d ' ')" = "8"
+            sha256sum -c SHA256SUMS
+          )
+          cat release-assets/SHA256SUMS
+
+      - name: Zero-source-tree 4-vCPU PostgreSQL 17.4 /dev/kvm smoke test
+        env:
+          IS_RELEASE_PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
+        run: |
+          set -euo pipefail
+
+          # 1. Verify scripts/download-artifacts.sh end-to-end against SHA256SUMS.
+          BOOT_TEST_DIR="$(mktemp -d)"
+          ./scripts/download-artifacts.sh \
+            --hypervisor kvm \
+            --base-url "file://$PWD/release-assets" \
+            --out-dir "${BOOT_TEST_DIR}" \
+            --with-kernel
+          test -x "${BOOT_TEST_DIR}/hyperlight-postgres-demo"
+          test -s "${BOOT_TEST_DIR}/postgres17-x86_64.cpio"
+          test -x "${BOOT_TEST_DIR}/elfloader_hyperlight-smp-x86_64"
+          rm -rf "${BOOT_TEST_DIR}"
+
+          # 2. Unpack prebuilt binary + initrd into an isolated directory with zero source tree.
+          SMOKE_DIR="$(mktemp -d)"
+          tar -xzf release-assets/hyperlight-postgres-demo-linux-x86_64-kvm.tar.gz -C "${SMOKE_DIR}"
+          tar -xzf release-assets/postgres17-x86_64.cpio.tar.gz -C "${SMOKE_DIR}"
+
+          (
+            cd "${SMOKE_DIR}"
+            ./hyperlight-postgres-demo --version
+
+            if [[ -e /dev/kvm ]]; then
+              sudo chmod a+rw /dev/kvm || true
+            fi
+            if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+              echo "running live 4-vCPU PostgreSQL 17.4 SMP smoke test on /dev/kvm ..."
+              OUT="$(./hyperlight-postgres-demo sql --cpus 4 \
+                -q "SELECT version(), current_setting('max_parallel_workers_per_gather');")"
+              echo "${OUT}"
+              echo "${OUT}" | grep -Fq "PostgreSQL 17.4"
+              echo "${OUT}" | grep -Eq '(^|[^0-9])3([^0-9]|$)'
+            elif [[ "${IS_RELEASE_PUBLISH}" == "true" ]]; then
+              echo "error: /dev/kvm is required to smoke-test release artifacts before publishing" >&2
+              exit 1
+            else
+              echo "::warning::/dev/kvm unavailable on this non-release runner; verified binary linkage and archive integrity only."
+            fi
+          )
+          rm -rf "${SMOKE_DIR}"
+
+      - name: Upload combined prebuilt artifacts bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyperlight-postgres-demo-artifacts
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Create or update GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+
+          if [[ -n "${INPUT_RELEASE_TAG}" ]]; then
+            RAW_TAG="${INPUT_RELEASE_TAG}"
+          else
+            RAW_TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          case "${RAW_TAG}" in
+            v*) TAG="${RAW_TAG}" ;;
+            *)  TAG="v${RAW_TAG}" ;;
+          esac
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z._-]+)?$ ]]; then
+            echo "error: invalid release tag '${TAG}' (expected semver tag such as v0.1.0)" >&2
+            exit 1
+          fi
+
+          HLUK_SHA="$(awk '
+            $0 == "[[package]]" { in_pkg = 0 }
+            $0 == "name = \"hyperlight-unikraft\"" { in_pkg = 1; next }
+            in_pkg && /^source = "git\+/ { split($0, p, "#"); sub(/"$/, "", p[2]); print substr(p[2], 1, 12); exit }
+          ' Cargo.lock)"
+          HL_SHA="$(awk '
+            $0 == "[[package]]" { in_pkg = 0 }
+            $0 == "name = \"hyperlight-host\"" { in_pkg = 1; next }
+            in_pkg && /^source = "git\+/ { split($0, p, "#"); sub(/"$/, "", p[2]); print substr(p[2], 1, 12); exit }
+          ' Cargo.lock)"
+
+          cat > RELEASE_NOTES.md <<EOF
+          Prebuilt host binaries, guest PostgreSQL ${PG_VERSION} CPIO initrds, and Unikraft SMP \`elfloader\` kernels for \`${TAG}\` (\`hyperlight-unikraft\` \`${HLUK_SHA}\`, \`hyperlight\` \`${HL_SHA}\`).
+
+          ### Quickstart (macOS Apple Silicon HVF & Linux x86-64 KVM / MSHV)
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/download-artifacts.sh | bash -s -- --version ${TAG}
+          ./.build/hyperlight-postgres-demo serve --cpus 4 --port 15432
+          \`\`\`
+
+          ### Quickstart (Windows x86-64 WHP, PowerShell)
+
+          \`\`\`powershell
+          \$env:HLPG_VERSION = '${TAG}'
+          irm https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/download-artifacts.ps1 | iex
+          .\.build\hyperlight-postgres-demo.exe serve --cpus 4 --port 15432
+          \`\`\`
+
+          ### SHA-256 Checksums (\`SHA256SUMS\`)
+
+          \`\`\`text
+          $(cat release-assets/SHA256SUMS)
+          \`\`\`
+          EOF
+          sed -i 's/^          //' RELEASE_NOTES.md
+
+          PRERELEASE_ARGS=()
+          if [[ "${INPUT_PRERELEASE}" == "true" ]]; then
+            PRERELEASE_ARGS=(--prerelease)
+          else
+            PRERELEASE_ARGS=(--prerelease=false)
+          fi
+
+          EXISTING_SHA="$(git ls-remote origin "refs/tags/${TAG}^{}" "refs/tags/${TAG}" | tail -n 1 | awk '{print $1}')"
+          if [[ -n "${EXISTING_SHA}" && "${EXISTING_SHA}" != "${GITHUB_SHA}" ]]; then
+            echo "error: tag ${TAG} already exists at ${EXISTING_SHA}, which differs from ${GITHUB_SHA}" >&2
+            exit 1
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+            gh release edit "${TAG}" \
+              --title "Hyperlight PostgreSQL 17.4 SMP Demo ${TAG}" \
+              --notes-file RELEASE_NOTES.md \
+              --draft=false \
+              "${PRERELEASE_ARGS[@]}"
+          else
+            # Stage as draft first so `releases/latest/download/*` is published atomically
+            # only after all 8 archives and SHA256SUMS are attached.
+            CREATE_ARGS=(
+              "${TAG}"
+              --target "${GITHUB_SHA}"
+              --title "Hyperlight PostgreSQL 17.4 SMP Demo ${TAG}"
+              --notes-file RELEASE_NOTES.md
+              --draft
+            )
+            if [[ "${INPUT_PRERELEASE}" == "true" ]]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            gh release create "${CREATE_ARGS[@]}" release-assets/*
+            gh release edit "${TAG}" --draft=false
+          fi

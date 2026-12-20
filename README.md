@@ -69,7 +69,57 @@ The minimal guest adaptations (`guest-postgres/`) configure PostgreSQL 17.4
   `100%` of the `1–4`-vCPU `musl`-vs-`glibc` analytical SQL gap (pass
   `--no-fast-memcpy` to compare stock `musl` on the exact same CPIO).
 
-## Prerequisites
+## Quickstart (Prebuilt Artifacts)
+
+Run PostgreSQL 17.4 inside Hyperlight SMP without installing Rust, Podman, or
+Docker. The bootstrap scripts detect your OS, architecture, and hypervisor
+(`hvf` on Apple Silicon macOS, `kvm` or `mshv` on x86-64 Linux, `whp` on x86-64
+Windows), verify every archive against `SHA256SUMS`, sign the binary on macOS,
+and unpack into `.build/`.
+
+### macOS (`aarch64` HVF) & Linux (`x86_64` KVM / MSHV)
+
+From a checkout of this repository:
+
+```sh
+./scripts/download-artifacts.sh
+./.build/hyperlight-postgres-demo serve --cpus 4 --port 15432
+```
+
+Or on any machine without cloning the repository (for example macOS Apple
+Silicon; substitute `linux-x86_64-kvm` or `linux-x86_64-mshv` and
+`postgres17-x86_64.cpio.tar.gz` on Linux):
+
+```sh
+(
+  set -euo pipefail
+  BASE="https://github.com/devigned/hyperlight-postgres-demo/releases/latest/download"
+  curl -fsSLO "${BASE}/SHA256SUMS"
+  curl -fsSLO "${BASE}/hyperlight-postgres-demo-macos-aarch64-hvf.tar.gz"
+  curl -fsSLO "${BASE}/postgres17-aarch64.cpio.tar.gz"
+  grep -E ' (hyperlight-postgres-demo-macos-aarch64-hvf|postgres17-aarch64\.cpio)\.tar\.gz$' SHA256SUMS > SHA256SUMS.sub
+  test "$(wc -l < SHA256SUMS.sub | tr -d ' ')" = "2"
+  shasum -a 256 -c SHA256SUMS.sub
+  tar -xzf hyperlight-postgres-demo-macos-aarch64-hvf.tar.gz
+  tar -xzf postgres17-aarch64.cpio.tar.gz
+  xattr -dr com.apple.quarantine ./hyperlight-postgres-demo 2>/dev/null || true
+  codesign -f -s - --entitlements ./macos-entitlements.plist ./hyperlight-postgres-demo
+  ./hyperlight-postgres-demo sql --cpus 4 -q "SELECT version(), current_setting('max_parallel_workers_per_gather');"
+)
+```
+
+### Windows (`x86_64` WHP, PowerShell)
+
+```powershell
+.\scripts\download-artifacts.ps1
+.\.build\hyperlight-postgres-demo.exe serve --cpus 4 --port 15432
+```
+
+---
+
+## Build from Source
+
+### Prerequisites
 
 - Podman (preferred, auto-selected by `scripts/build-postgres-initrd.sh`) or
   Docker (`linux/arm64` on Apple Silicon; `linux/amd64` on x86-64) to build the
@@ -80,9 +130,11 @@ The minimal guest adaptations (`guest-postgres/`) configure PostgreSQL 17.4
   - **Linux (`x86_64`):** `/dev/kvm` (`--features kvm-smp`) or `/dev/mshv` (`--features mshv-smp`).
   - **Windows (`x86_64`):** Windows Hypervisor Platform (`--features whp-smp`).
 - Pinned SMP `elfloader` kernel ELF (`HLUK_SMP_ARM64_ELF` on macOS Apple Silicon;
-  `HLUK_SMP_CPL0_ELF` on Linux/Windows x86-64) when building `*-smp` features.
+  `HLUK_SMP_CPL0_ELF` on Linux/Windows x86-64) when building `*-smp` features
+  (download prebuilt kernels with `./scripts/download-artifacts.sh --with-kernel`
+  or build reproducibly from source with `./scripts/build-smp-kernels.sh`).
 
-## Build Guest Initrd and Native Baseline
+### Build Guest Initrd and Native Baseline
 
 ```sh
 # 1. Build patched PostgreSQL 17.4 musl PIE + CPIO initrd (.build/postgres17.cpio)

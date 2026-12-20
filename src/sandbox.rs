@@ -81,20 +81,90 @@ pub fn preseal_initrd(path: &Path) -> Result<PresealedInitrd> {
     }
 }
 
-/// Locate the default PostgreSQL 17 CPIO initrd under `.build/`.
+/// Locate the default PostgreSQL 17 CPIO initrd from `HLPG_INITRD`, `.build/`,
+/// the current working directory, or alongside the running executable.
 pub fn default_initrd_path() -> PathBuf {
-    if let Some(env_path) = std::env::var_os("HLPG_INITRD") {
-        return PathBuf::from(env_path);
-    }
     let arch = match std::env::consts::ARCH {
         "aarch64" => "aarch64",
         _ => "x86_64",
     };
-    let arch_specific = PathBuf::from(format!(".build/postgres17-{arch}.cpio"));
-    if arch_specific.is_file() {
-        return arch_specific;
+    let env_override = std::env::var_os("HLPG_INITRD")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    resolve_default_initrd_path(arch, env_override, Path::new("."), exe_dir.as_deref())
+}
+
+fn resolve_default_initrd_path(
+    arch: &str,
+    env_override: Option<PathBuf>,
+    cwd: &Path,
+    exe_dir: Option<&Path>,
+) -> PathBuf {
+    if let Some(p) = env_override {
+        return p;
     }
-    PathBuf::from(".build/postgres17.cpio")
+
+    let arch_name = format!("postgres17-{arch}.cpio");
+    let generic_name = "postgres17.cpio";
+    let join_cwd = |rel: &str| -> PathBuf {
+        if cwd == Path::new(".") {
+            PathBuf::from(rel)
+        } else {
+            cwd.join(rel)
+        }
+    };
+
+    // 1. Source checkout / bootstrap script layout (`.build/`).
+    // 2. Current working directory (`./`).
+    for cand in [
+        join_cwd(&format!(".build/{arch_name}")),
+        join_cwd(&format!(".build/{generic_name}")),
+        join_cwd(&arch_name),
+        join_cwd(generic_name),
+    ] {
+        if cand.is_file() {
+            return cand;
+        }
+    }
+
+    // 3. Executable directory and its parent (`<exe_dir>/` and `<exe_dir>/../`).
+    if let Some(exe) = exe_dir {
+        let parent_arch = exe
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| p.join(&arch_name))
+            .unwrap_or_else(|| exe.join("..").join(&arch_name));
+        let parent_generic = exe
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| p.join(generic_name))
+            .unwrap_or_else(|| exe.join("..").join(generic_name));
+        for cand in [
+            exe.join(&arch_name),
+            exe.join(generic_name),
+            parent_arch,
+            parent_generic,
+        ] {
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+
+    join_cwd(&format!(".build/{arch_name}"))
+}
+
+/// Format the actionable error message shown when an initrd archive is missing.
+pub fn missing_initrd_message(path: &Path) -> String {
+    format!(
+        "PostgreSQL initrd not found at {}; download prebuilt artifacts with \
+         `./scripts/download-artifacts.sh` (PowerShell: `.\\scripts\\download-artifacts.ps1`) \
+         or build from source with `./scripts/build-postgres-initrd.sh`",
+        path.display()
+    )
 }
 
 /// Configuration for booting a PostgreSQL 17 Hyperlight sandbox.
@@ -188,10 +258,7 @@ impl PostgresServer {
             bail!("--cpus must be in 1..=8 (got {})", cfg.vcpus);
         }
         if !cfg.initrd_path.is_file() {
-            bail!(
-                "PostgreSQL initrd not found at {}; build it first with `./scripts/build-postgres-initrd.sh`",
-                cfg.initrd_path.display()
-            );
+            bail!("{}", missing_initrd_message(&cfg.initrd_path));
         }
 
         let pgdata_lock = match cfg.host_pgdata {
@@ -663,7 +730,17 @@ fn validate_loopback_listener(addr: SocketAddr) -> Result<SocketAddr> {
 }
 
 fn prepare_host_pgdata_dir(host_dir: &Path, initrd_path: &Path) -> Result<std::fs::File> {
-    if !host_dir.exists() {
+    if let Ok(meta) = std::fs::symlink_metadata(host_dir) {
+        if meta.file_type().is_symlink() {
+            bail!("refusing symlinked host PGDATA path {}", host_dir.display());
+        }
+        if !meta.file_type().is_dir() {
+            bail!(
+                "host PGDATA path {} exists and is not a directory",
+                host_dir.display()
+            );
+        }
+    } else {
         std::fs::create_dir_all(host_dir)
             .with_context(|| format!("create host PGDATA directory {}", host_dir.display()))?;
     }
@@ -675,6 +752,11 @@ fn prepare_host_pgdata_dir(host_dir: &Path, initrd_path: &Path) -> Result<std::f
     }
 
     let lock_path = host_dir.join(HOST_PGDATA_LOCK_FILE);
+    if let Ok(meta) = std::fs::symlink_metadata(&lock_path)
+        && meta.file_type().is_symlink()
+    {
+        bail!("refusing symlinked lock file {}", lock_path.display());
+    }
     let lock_file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -699,18 +781,7 @@ fn prepare_host_pgdata_dir(host_dir: &Path, initrd_path: &Path) -> Result<std::f
 
     let pg_version = host_dir.join("PG_VERSION");
     if !pg_version.exists() {
-        let template_dir = initrd_path
-            .parent()
-            .unwrap_or_else(|| Path::new(".build"))
-            .join("pgdata-template");
-        if !template_dir.is_dir() {
-            bail!(
-                "host PGDATA {} is uninitialized and template {} is missing; run `./scripts/build-postgres-initrd.sh`",
-                host_dir.display(),
-                template_dir.display()
-            );
-        }
-        copy_dir_recursive(&template_dir, host_dir)?;
+        seed_host_pgdata_transactionally(host_dir, initrd_path)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -904,6 +975,292 @@ fn scan_newc_cpio_for_entry<R: Read + Seek>(reader: &mut R, want: &str) -> Resul
     }
 }
 
+/// Seed an uninitialized `host_dir` inside a fresh staging subdirectory under the
+/// caller's exclusive `.hlpg.lock`, installing `PG_VERSION` last (with a
+/// `.hlpg-seeding` recovery marker during entry promotion) so neither symlink
+/// traversal, an interrupted run, nor a truncated archive can leave an
+/// unrecoverable or half-seeded cluster.
+fn seed_host_pgdata_transactionally(host_dir: &Path, initrd_path: &Path) -> Result<()> {
+    const SEEDING_MARKER: &str = ".hlpg-seeding";
+    let interrupted_seed = host_dir.join(SEEDING_MARKER).exists();
+
+    for entry in std::fs::read_dir(host_dir)
+        .with_context(|| format!("scan host PGDATA directory {}", host_dir.display()))?
+    {
+        let entry = entry?;
+        let fname = entry.file_name();
+        let fname_str = fname.to_string_lossy();
+        if fname_str == HOST_PGDATA_LOCK_FILE {
+            continue;
+        }
+        if fname_str.starts_with(".hlpg-stage-") || interrupted_seed {
+            let meta = std::fs::symlink_metadata(entry.path())?;
+            if meta.file_type().is_symlink() {
+                bail!(
+                    "refusing symlinked staging entry {}",
+                    entry.path().display()
+                );
+            }
+            if meta.file_type().is_dir() {
+                std::fs::remove_dir_all(entry.path())?;
+            } else {
+                std::fs::remove_file(entry.path())?;
+            }
+            continue;
+        }
+        bail!(
+            "host PGDATA directory {} is non-empty ({}) without PG_VERSION; \
+             pass an empty or initialized PGDATA directory",
+            host_dir.display(),
+            fname_str
+        );
+    }
+
+    let stage_dir = host_dir.join(format!(".hlpg-stage-{}", std::process::id()));
+    std::fs::create_dir(&stage_dir)
+        .with_context(|| format!("create PGDATA staging directory {}", stage_dir.display()))?;
+
+    let seed_res = (|| -> Result<()> {
+        let template_dir = initrd_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new(".build"))
+            .join("pgdata-template");
+        if template_dir.is_dir() {
+            copy_dir_recursive(&template_dir, &stage_dir)?;
+        } else {
+            extract_pgdata_from_initrd(initrd_path, &stage_dir)?;
+        }
+        if !stage_dir.join("PG_VERSION").is_file() {
+            bail!("seeded PGDATA staging tree is missing PG_VERSION");
+        }
+        let marker_path = host_dir.join(SEEDING_MARKER);
+        std::fs::write(&marker_path, b"seeding\n")?;
+        for entry in std::fs::read_dir(&stage_dir)? {
+            let entry = entry?;
+            if entry.file_name() == "PG_VERSION" {
+                continue;
+            }
+            std::fs::rename(entry.path(), host_dir.join(entry.file_name()))?;
+        }
+        std::fs::rename(stage_dir.join("PG_VERSION"), host_dir.join("PG_VERSION"))?;
+        let _ = std::fs::remove_file(&marker_path);
+        Ok(())
+    })();
+
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    seed_res
+}
+
+/// Extract `pgdata/*` directly from an uncompressed `newc` CPIO initrd into
+/// `host_dir` so `--pgdata` works with prebuilt CPIO archives without needing
+/// a separate `pgdata-template/` directory on disk.
+fn extract_pgdata_from_initrd(initrd_path: &Path, host_dir: &Path) -> Result<()> {
+    let mut file = std::fs::File::open(initrd_path)
+        .with_context(|| format!("open initrd {}", initrd_path.display()))?;
+    extract_pgdata_from_newc_cpio(&mut file, host_dir)
+        .with_context(|| format!("extract /pgdata template from {}", initrd_path.display()))?;
+    if !host_dir.join("PG_VERSION").is_file() {
+        bail!(
+            "initrd {} did not contain an initialized pgdata/PG_VERSION",
+            initrd_path.display()
+        );
+    }
+    Ok(())
+}
+
+fn validate_safe_cpio_subpath(rel_str: &str, full_entry_name: &str) -> Result<PathBuf> {
+    if rel_str.is_empty() || rel_str.contains('\\') || rel_str.contains('\0') {
+        bail!("unsafe relative path {rel_str:?} in CPIO entry {full_entry_name:?}");
+    }
+    let mut clean = PathBuf::new();
+    for seg in rel_str.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains(':') {
+            bail!("unsafe path component {seg:?} in CPIO entry {full_entry_name:?}");
+        }
+        if seg.chars().any(|c| c.is_control()) {
+            bail!("control character in path component {seg:?} in CPIO entry {full_entry_name:?}");
+        }
+        let stem = seg
+            .split('.')
+            .next()
+            .unwrap_or(seg)
+            .trim_end_matches([' ', '.']);
+        let upper = stem.to_ascii_uppercase();
+        let is_win_device = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || (upper.len() == 4
+                && (upper.starts_with("COM") || upper.starts_with("LPT"))
+                && upper.as_bytes()[3].is_ascii_digit()
+                && upper.as_bytes()[3] != b'0');
+        if is_win_device {
+            bail!("reserved device name {seg:?} in CPIO entry {full_entry_name:?}");
+        }
+        clean.push(seg);
+    }
+    Ok(clean)
+}
+
+fn create_pgdata_dirs_restricted(base_dir: &Path, rel_dir: &Path) -> Result<()> {
+    let mut cur = base_dir.to_path_buf();
+    for seg in rel_dir.components() {
+        cur.push(seg);
+        if let Ok(meta) = std::fs::symlink_metadata(&cur) {
+            if meta.file_type().is_symlink() {
+                bail!("refusing symlinked PGDATA directory {}", cur.display());
+            }
+            if !meta.file_type().is_dir() {
+                bail!(
+                    "expected directory at {}, found non-directory",
+                    cur.display()
+                );
+            }
+        } else {
+            std::fs::create_dir(&cur)?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&cur, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
+fn open_pgdata_file_restricted(dst: &Path) -> Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(dst)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dst, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
+fn extract_pgdata_from_newc_cpio<R: Read + Seek>(reader: &mut R, host_dir: &Path) -> Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(host_dir) {
+        if meta.file_type().is_symlink() {
+            bail!("refusing symlinked destination {}", host_dir.display());
+        }
+    } else {
+        std::fs::create_dir_all(host_dir)?;
+    }
+
+    let mut hdr = [0u8; 110];
+    loop {
+        reader
+            .read_exact(&mut hdr)
+            .context("truncated newc CPIO archive: unexpected EOF before TRAILER!!!")?;
+        if &hdr[0..6] != b"070701" && &hdr[0..6] != b"070702" {
+            bail!("unsupported CPIO header magic {:?}", &hdr[0..6]);
+        }
+        let mode = u32::from_str_radix(
+            std::str::from_utf8(&hdr[14..22]).context("invalid CPIO c_mode UTF-8")?,
+            16,
+        )
+        .context("invalid CPIO c_mode hex")?;
+        let nlink = u32::from_str_radix(
+            std::str::from_utf8(&hdr[38..46]).context("invalid CPIO c_nlink UTF-8")?,
+            16,
+        )
+        .context("invalid CPIO c_nlink hex")?;
+        let filesize = u64::from_str_radix(
+            std::str::from_utf8(&hdr[54..62]).context("invalid CPIO c_filesize UTF-8")?,
+            16,
+        )
+        .context("invalid CPIO c_filesize hex")?;
+        let namesize = usize::from_str_radix(
+            std::str::from_utf8(&hdr[94..102]).context("invalid CPIO c_namesize UTF-8")?,
+            16,
+        )
+        .context("invalid CPIO c_namesize hex")?;
+        if namesize == 0 || namesize > 4096 {
+            bail!("invalid CPIO c_namesize {namesize}");
+        }
+
+        let mut name_buf = vec![0u8; namesize];
+        reader
+            .read_exact(&mut name_buf)
+            .context("truncated CPIO entry name")?;
+        let raw_name = name_buf
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(&name_buf[..], |nul| &name_buf[..nul]);
+        let name = std::str::from_utf8(raw_name).context("invalid CPIO entry name UTF-8")?;
+        if name == "TRAILER!!!" {
+            return Ok(());
+        }
+
+        let hdr_plus_name = 110usize + namesize;
+        let name_pad = (4 - (hdr_plus_name % 4)) % 4;
+        if name_pad > 0 {
+            reader.seek(SeekFrom::Current(name_pad as i64))?;
+        }
+
+        let norm = name.trim_start_matches("./").trim_start_matches('/');
+        let data_pad = ((4 - (filesize % 4)) % 4) as i64;
+
+        if let Some(rel_str) = norm.strip_prefix("pgdata/")
+            && !rel_str.is_empty()
+        {
+            let clean_rel = validate_safe_cpio_subpath(rel_str, name)?;
+            let dst = host_dir.join(&clean_rel);
+            match mode & 0o170000 {
+                0o040000 => {
+                    create_pgdata_dirs_restricted(host_dir, &clean_rel)?;
+                    if filesize > 0 {
+                        reader.seek(SeekFrom::Current(
+                            i64::try_from(filesize).context("CPIO filesize overflow")?,
+                        ))?;
+                    }
+                }
+                0o100000 => {
+                    if nlink > 1 && filesize == 0 {
+                        bail!(
+                            "unsupported deferred hardlink CPIO entry {name:?} (c_nlink={nlink})"
+                        );
+                    }
+                    if let Some(parent_rel) = clean_rel.parent()
+                        && !parent_rel.as_os_str().is_empty()
+                    {
+                        create_pgdata_dirs_restricted(host_dir, parent_rel)?;
+                    }
+                    if let Ok(meta) = std::fs::symlink_metadata(&dst)
+                        && meta.file_type().is_symlink()
+                    {
+                        bail!("refusing to overwrite symlink {}", dst.display());
+                    }
+                    let mut out = open_pgdata_file_restricted(&dst)?;
+                    let copied = std::io::copy(&mut reader.take(filesize), &mut out)?;
+                    if copied != filesize {
+                        bail!("truncated CPIO payload for {name}");
+                    }
+                }
+                other => {
+                    bail!("unsupported CPIO mode {other:#o} inside pgdata entry {name:?}");
+                }
+            }
+            if data_pad > 0 {
+                reader.seek(SeekFrom::Current(data_pad))?;
+            }
+        } else {
+            let skip = i64::try_from(filesize)
+                .context("CPIO filesize overflow")?
+                .checked_add(data_pad)
+                .context("CPIO skip overflow")?;
+            if skip > 0 {
+                reader.seek(SeekFrom::Current(skip))?;
+            }
+        }
+    }
+}
+
 #[cfg(all(
     feature = "smp",
     any(
@@ -1056,5 +1413,175 @@ mod tests {
         assert!(initrd_contains_entry(tmp.path(), GUEST_FASTMEM_SO).unwrap());
         assert!(initrd_contains_entry(tmp.path(), "etc/hosts").unwrap());
         assert!(!initrd_contains_entry(tmp.path(), "/usr/local/lib/missing.so").unwrap());
+    }
+
+    #[test]
+    fn default_initrd_path_resolution_order_is_exact() {
+        let root = tempfile::tempdir().unwrap();
+        let cwd = root.path().join("work");
+        let exe_parent = root.path().join("bundle");
+        let exe_dir = exe_parent.join("bin");
+        std::fs::create_dir_all(cwd.join(".build")).unwrap();
+        std::fs::create_dir_all(&exe_dir).unwrap();
+
+        // 0. Fallback when nothing exists yet -> `.build/postgres17-<arch>.cpio`.
+        assert_eq!(
+            resolve_default_initrd_path("x86_64", None, &cwd, Some(&exe_dir)),
+            cwd.join(".build/postgres17-x86_64.cpio")
+        );
+
+        // Seed lowest-to-highest precedence files and verify each tier wins in order.
+        let exe_parent_generic = exe_parent.join("postgres17.cpio");
+        std::fs::write(&exe_parent_generic, b"cpio").unwrap();
+        assert_eq!(
+            resolve_default_initrd_path("x86_64", None, &cwd, Some(&exe_dir)),
+            exe_parent_generic
+        );
+
+        let exe_parent_arch = exe_parent.join("postgres17-x86_64.cpio");
+        std::fs::write(&exe_parent_arch, b"cpio").unwrap();
+        assert_eq!(
+            resolve_default_initrd_path("x86_64", None, &cwd, Some(&exe_dir)),
+            exe_parent_arch
+        );
+
+        let exe_generic = exe_dir.join("postgres17.cpio");
+        std::fs::write(&exe_generic, b"cpio").unwrap();
+        assert_eq!(
+            resolve_default_initrd_path("x86_64", None, &cwd, Some(&exe_dir)),
+            exe_generic
+        );
+
+        let exe_arch = exe_dir.join("postgres17-x86_64.cpio");
+        std::fs::write(&exe_arch, b"cpio").unwrap();
+        assert_eq!(
+            resolve_default_initrd_path("x86_64", None, &cwd, Some(&exe_dir)),
+            exe_arch
+        );
+
+        let cwd_generic = cwd.join("postgres17.cpio");
+        std::fs::write(&cwd_generic, b"cpio").unwrap();
+        assert_eq!(
+            resolve_default_initrd_path("x86_64", None, &cwd, Some(&exe_dir)),
+            cwd_generic
+        );
+
+        let cwd_arch = cwd.join("postgres17-x86_64.cpio");
+        std::fs::write(&cwd_arch, b"cpio").unwrap();
+        assert_eq!(
+            resolve_default_initrd_path("x86_64", None, &cwd, Some(&exe_dir)),
+            cwd_arch
+        );
+
+        let build_generic = cwd.join(".build/postgres17.cpio");
+        std::fs::write(&build_generic, b"cpio").unwrap();
+        assert_eq!(
+            resolve_default_initrd_path("x86_64", None, &cwd, Some(&exe_dir)),
+            build_generic
+        );
+
+        let build_arch = cwd.join(".build/postgres17-x86_64.cpio");
+        std::fs::write(&build_arch, b"cpio").unwrap();
+        assert_eq!(
+            resolve_default_initrd_path("x86_64", None, &cwd, Some(&exe_dir)),
+            build_arch
+        );
+
+        // Explicit `HLPG_INITRD` always wins over every discovered file.
+        let custom = root.path().join("custom.cpio");
+        assert_eq!(
+            resolve_default_initrd_path("x86_64", Some(custom.clone()), &cwd, Some(&exe_dir)),
+            custom
+        );
+    }
+
+    #[test]
+    fn extracts_pgdata_template_directly_from_newc_cpio_and_rejects_traversal() {
+        let mut archive = Vec::new();
+        push_newc_entry(&mut archive, "pgdata/PG_VERSION", b"17\n");
+        push_newc_entry(
+            &mut archive,
+            "./pgdata/base/1/1259",
+            b"synthetic-heap-bytes",
+        );
+        push_newc_entry(&mut archive, "TRAILER!!!", b"");
+
+        let cpio_file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(cpio_file.path(), &archive).unwrap();
+
+        let dst = tempfile::tempdir().unwrap();
+        extract_pgdata_from_initrd(cpio_file.path(), dst.path()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dst.path().join("PG_VERSION")).unwrap(),
+            "17\n"
+        );
+        assert_eq!(
+            std::fs::read(dst.path().join("base/1/1259")).unwrap(),
+            b"synthetic-heap-bytes"
+        );
+
+        for bad_entry in [
+            "pgdata/../escape",
+            "pgdata/base/C:/escape",
+            "pgdata/CON.txt",
+            "pgdata/com1",
+            "pgdata/sub\\escape",
+        ] {
+            let mut bad_archive = Vec::new();
+            push_newc_entry(&mut bad_archive, bad_entry, b"nope");
+            push_newc_entry(&mut bad_archive, "TRAILER!!!", b"");
+            let mut cursor = std::io::Cursor::new(bad_archive);
+            let bad_dst = tempfile::tempdir().unwrap();
+            assert!(
+                extract_pgdata_from_newc_cpio(&mut cursor, bad_dst.path()).is_err(),
+                "{bad_entry} must be rejected"
+            );
+        }
+
+        // Truncated archive missing TRAILER!!! must fail and transactional seeding
+        // must not leave a partial PG_VERSION marker in host_dir.
+        let mut truncated = Vec::new();
+        push_newc_entry(&mut truncated, "pgdata/PG_VERSION", b"17\n");
+        let trunc_cpio = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(trunc_cpio.path(), &truncated).unwrap();
+        let tx_dst = tempfile::tempdir().unwrap();
+        assert!(prepare_host_pgdata_dir(tx_dst.path(), trunc_cpio.path()).is_err());
+        assert!(!tx_dst.path().join("PG_VERSION").exists());
+
+        // Deferred multi-link regular file (c_nlink > 1 && filesize == 0) must be rejected.
+        let mut hardlink_archive = Vec::new();
+        let hl_name = "pgdata/global/pg_control";
+        let hl_header = format!(
+            "0707010000000200008180000000000000000000000002000000000000000000000000000000000000000000000000{:08x}00000000",
+            hl_name.len() + 1
+        );
+        assert_eq!(hl_header.len(), 110);
+        hardlink_archive.extend_from_slice(hl_header.as_bytes());
+        hardlink_archive.extend_from_slice(hl_name.as_bytes());
+        hardlink_archive.push(0);
+        while !hardlink_archive.len().is_multiple_of(4) {
+            hardlink_archive.push(0);
+        }
+        push_newc_entry(&mut hardlink_archive, "TRAILER!!!", b"");
+        let mut hl_cursor = std::io::Cursor::new(hardlink_archive);
+        let hl_dst = tempfile::tempdir().unwrap();
+        assert!(extract_pgdata_from_newc_cpio(&mut hl_cursor, hl_dst.path()).is_err());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = std::fs::metadata(dst.path().join("base/1"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            let file_mode = std::fs::metadata(dst.path().join("base/1/1259"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
     }
 }

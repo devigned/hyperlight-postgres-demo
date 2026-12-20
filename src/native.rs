@@ -57,8 +57,9 @@ pub fn discover_native_postgres(explicit: Option<&Path>) -> Result<PathBuf> {
         bail!("HLPG_NATIVE_POSTGRES binary not found at {}", p.display());
     }
 
+    let pg_exe = format!("postgres{}", std::env::consts::EXE_SUFFIX);
     let candidates = [
-        PathBuf::from(".build/native-pg17/bin/postgres"),
+        PathBuf::from(format!(".build/native-pg17/bin/{pg_exe}")),
         PathBuf::from("/opt/homebrew/opt/postgresql@17/bin/postgres"),
         PathBuf::from("/usr/local/opt/postgresql@17/bin/postgres"),
         PathBuf::from("/usr/lib/postgresql/17/bin/postgres"),
@@ -71,7 +72,7 @@ pub fn discover_native_postgres(explicit: Option<&Path>) -> Result<PathBuf> {
 
     if let Some(path_var) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            let cand = dir.join("postgres");
+            let cand = dir.join(&pg_exe);
             if cand.is_file()
                 && let Ok(out) = Command::new(&cand).arg("-V").output()
                 && out.status.success()
@@ -124,7 +125,7 @@ pub fn ensure_native_pgdata_template(
         }
     }
 
-    let initdb_bin = postgres_bin.with_file_name("initdb");
+    let initdb_bin = postgres_bin.with_file_name(format!("initdb{}", std::env::consts::EXE_SUFFIX));
     if !initdb_bin.is_file() {
         bail!(
             "cannot initialize native PGDATA template: sibling `initdb` not found at {}",

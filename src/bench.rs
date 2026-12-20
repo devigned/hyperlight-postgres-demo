@@ -27,7 +27,7 @@ use crate::report::{
 };
 use crate::sandbox::{
     DEFAULT_POSTGRES_MEMORY_MB, PostgresSandboxConfig, PostgresServer, PresealedInitrd,
-    default_initrd_path, preseal_initrd,
+    default_initrd_path, missing_initrd_message, preseal_initrd,
 };
 use crate::telemetry::{
     LatencyStats, ProcessCpuMetrics, ProcessCpuSample, SmpExitTelemetry, detect_host_identity,
@@ -364,10 +364,7 @@ pub async fn run_benchmark_suite(cfg: &BenchConfig) -> Result<PostgresBenchRepor
 
     if cfg.backend.includes_hyperlight() {
         if !cfg.initrd_path.is_file() {
-            bail!(
-                "PostgreSQL initrd not found at {}; run `./scripts/build-postgres-initrd.sh` first",
-                cfg.initrd_path.display()
-            );
+            bail!("{}", missing_initrd_message(&cfg.initrd_path));
         }
         let (bytes, sha) = hash_file(&cfg.initrd_path)?;
         initrd_bytes = bytes;

@@ -119,6 +119,7 @@ RUNTIME_NAME="$(basename "${RUNTIME_BIN}")"
 
 echo "building PostgreSQL ${PG_VERSION} (${DOCKER_PLATFORM}) initrd via ${RUNTIME_NAME} alpine:3.21 ..."
 
+# shellcheck disable=SC2016
 "${RUNTIME_BIN}" run --rm \
     --platform "${DOCKER_PLATFORM}" \
     -v "${REPO_ROOT}/guest-postgres:/guest-postgres:ro" \
