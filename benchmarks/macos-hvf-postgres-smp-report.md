@@ -20,22 +20,29 @@ Committed raw JSON artifacts backing every table in this report live under
 
 | Component | Revision / Artifact |
 |---|---|
-| `devigned/hyperlight-unikraft` (`smp/perf-v8`) | `acd9b2937207728e9e1d2edc87748a4e7b67dd00` |
-| `devigned/hyperlight` (`smp/perf-v8`) | `81788c964ad1cf6c536443e4ef53c30595775015` |
-| `devigned/app-elfloader` (`smp/perf-v8`) | `3882accb0891d2afbe7a700eb5c12d41712f961c` |
-| `devigned/unikraft` (`smp/perf-v8`) | `eafcc05e231ed816bf3d6ba9ee529d294e5714d7` |
-| `elfloader_hyperlight-arm64` | `052cd1b3ed6b5bd372648e9a0e3f07ee65e9b51f451aefb150db9d4e8ecc4ea8` (`1,286,368` B) |
-| `postgres17-aarch64.cpio` (unchanged `1:1` `v5..v8` CPIO) | `4a6167614f487a948371f91fbcce90d7612f5b25327a2354cc938ecc546b2f1f` (`40,741,888` B) |
+| `devigned/hyperlight-unikraft` (`Cargo.toml` `smp/review-v3` / HVF capture `smp/perf-v8`) | `df4029f7fc1a5b82e71cc50170c0f9ab00b51e48` / `acd9b2937207728e9e1d2edc87748a4e7b67dd00` |
+| `devigned/hyperlight` (`smp/review-v3` / HVF capture `smp/perf-v8`) | `b278174ddeb97ea83becc3b7becf66a56c80e153` / `81788c964ad1cf6c536443e4ef53c30595775015` |
+| `devigned/app-elfloader` (`smp/review-v3` / HVF capture `smp/perf-v8`) | `9aa48144ef31366d1b87a0b5c29acc6404466dc0` / `3882accb0891d2afbe7a700eb5c12d41712f961c` |
+| `devigned/unikraft` (`smp/review-v3` / HVF capture `smp/perf-v8`) | `7037d6200ce44635edc9ff0ecd72dde2c418881b` / `eafcc05e231ed816bf3d6ba9ee529d294e5714d7` |
+| `elfloader_hyperlight-arm64` (`smp/review-v3` / HVF capture `smp/perf-v8`) | `093302d567cf1d2ed9521e7a29e6935516cb9b50a85f773a0134938934c7421d` / `052cd1b3ed6b5bd372648e9a0e3f07ee65e9b51f451aefb150db9d4e8ecc4ea8` (`1,286,368` B) |
+| `postgres17-aarch64.cpio` (unchanged `1:1` `v5..rev-v3` CPIO) | `4a6167614f487a948371f91fbcce90d7612f5b25327a2354cc938ecc546b2f1f` (`40,741,888` B) |
 
-**Scope of parameter `N` (`1, 2, 4, 8`, plus `6, 7` in §5.4):** Inside
-Hyperlight, `N` bounds both hardware `hv_vcpu` count and PostgreSQL parallel
-query degree (`N - 1` workers). On native macOS (which has no Linux-style CPU
-cgroups), `N` sets identical PostgreSQL parallel query GUCs
-(`max_parallel_workers_per_gather = N - 1`), so single-session analytical
-queries (`parallel-agg`, `parallel-hash-join`) run across the exact same
-`1, 2, 4, 6, 7, 8` active processes, while multi-client native workloads (`4`,
-`8`, or `10` concurrent TCP sessions) schedule freely across host cores even at
-`N = 1`.
+**Same-hardware methodology, scope of `N`, and virtualization layers (`L0` / `L1` / `L2`):**
+Native baselines are always measured on the **exact same machine** as Hyperlight;
+cross-machine native baselines are never compared. On `Apple M1 Max` (`10`
+physical cores), Native macOS runs on bare metal at `L0` and Hyperlight runs at
+`L1` via `Hypervisor.framework` (whereas on the `Azure Standard_D8ds_v5` Linux
+KVM and MSHV testbeds in [`benchmarks/linux-kvm-mshv-postgres-smp-report.md`](linux-kvm-mshv-postgres-smp-report.md),
+Native runs at `L1` pinned physical-core-first to `N` logical CPUs via
+`sched_setaffinity`, while Hyperlight runs nested at `L2` with `enable_apicv=N`).
+Inside Hyperlight on macOS, `N` bounds both hardware `hv_vcpu` count and
+PostgreSQL parallel query degree (`N - 1` workers). On native macOS (which has
+no Linux-style `sched_setaffinity` or CPU cgroups), `N` sets identical
+PostgreSQL parallel query GUCs (`max_parallel_workers_per_gather = N - 1`), so
+single-session analytical queries (`parallel-agg`, `parallel-hash-join`) run
+across the exact same `1, 2, 4, 6, 7, 8` active processes, while multi-client
+native macOS workloads (`4`, `8`, or `10` concurrent TCP sessions) schedule
+freely across host cores even at `N = 1`.
 
 ## 2. Single-VAS SMP Architecture (`smp/perf-v8`)
 
