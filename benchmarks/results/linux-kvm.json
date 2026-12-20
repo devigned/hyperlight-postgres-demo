@@ -239,7 +239,7 @@
         "max_ms": 358.910651,
         "mean_ms": 357.8710302
       },
-      "rows_per_sec": 1676504.2408035377,
+      "rows_per_sec": 1677365.870675209,
       "speedup_vs_1vcpu": 1.0,
       "result_digest": "0x8b52ed594e44de67",
       "step_turns": 10,
@@ -285,7 +285,7 @@
         "max_ms": 391.599666,
         "mean_ms": 387.91993160000004
       },
-      "rows_per_sec": 1546654.0076954325,
+      "rows_per_sec": 1550348.2653248864,
       "speedup_vs_1vcpu": 1.0,
       "result_digest": "0x84f6dce2a1f6dd6c",
       "step_turns": 10,
@@ -331,7 +331,7 @@
         "max_ms": 183.496418,
         "mean_ms": 182.65165059999998
       },
-      "rows_per_sec": 3284488.216449096,
+      "rows_per_sec": 3278897.92612056,
       "speedup_vs_1vcpu": 1.9547899378688736,
       "result_digest": "0x8b52ed594e44de67",
       "step_turns": 11,
@@ -390,7 +390,7 @@
         "max_ms": 200.810683,
         "mean_ms": 200.3688008
       },
-      "rows_per_sec": 2994113.536857176,
+      "rows_per_sec": 2991390.7027726527,
       "speedup_vs_1vcpu": 1.9294959524115607,
       "result_digest": "0x84f6dce2a1f6dd6c",
       "step_turns": 9,
@@ -449,7 +449,7 @@
         "max_ms": 96.012171,
         "mean_ms": 95.7915972
       },
-      "rows_per_sec": 6261898.337395858,
+      "rows_per_sec": 6263704.921120485,
       "speedup_vs_1vcpu": 3.7342508457019497,
       "result_digest": "0x8b52ed594e44de67",
       "step_turns": 10,
@@ -508,7 +508,7 @@
         "max_ms": 116.123273,
         "mean_ms": 109.55560820000001
       },
-      "rows_per_sec": 5475525.4479854535,
+      "rows_per_sec": 5629268.639226196,
       "speedup_vs_1vcpu": 3.630970385900063,
       "result_digest": "0x84f6dce2a1f6dd6c",
       "step_turns": 8,
@@ -567,7 +567,7 @@
         "max_ms": 94.573143,
         "mean_ms": 92.9790208
       },
-      "rows_per_sec": 6451537.121944603,
+      "rows_per_sec": 6464685.679386263,
       "speedup_vs_1vcpu": 3.8540701181573227,
       "result_digest": "0x8b52ed594e44de67",
       "step_turns": 7,
@@ -626,7 +626,7 @@
         "max_ms": 110.59253,
         "mean_ms": 103.45324579999999
       },
-      "rows_per_sec": 5798463.993073263,
+      "rows_per_sec": 5866238.326980116,
       "speedup_vs_1vcpu": 3.7838197121153314,
       "result_digest": "0x84f6dce2a1f6dd6c",
       "step_turns": 8,
@@ -685,7 +685,7 @@
         "max_ms": 94.670209,
         "mean_ms": 91.25140379999999
       },
-      "rows_per_sec": 6573662.9651049785,
+      "rows_per_sec": 6622144.590575922,
       "speedup_vs_1vcpu": 3.9479428467864532,
       "result_digest": "0x8b52ed594e44de67",
       "step_turns": 9,
@@ -744,7 +744,7 @@
         "max_ms": 102.588603,
         "mean_ms": 101.44800020000001
       },
-      "rows_per_sec": 5912400.572391325,
+      "rows_per_sec": 5874251.1969619,
       "speedup_vs_1vcpu": 3.7889881443708453,
       "result_digest": "0x84f6dce2a1f6dd6c",
       "step_turns": 9,
@@ -803,7 +803,7 @@
         "max_ms": 94.302095,
         "mean_ms": 91.04240259999999
       },
-      "rows_per_sec": 6588634.496122856,
+      "rows_per_sec": 6668146.328336924,
       "speedup_vs_1vcpu": 3.9753678341223915,
       "result_digest": "0x8b52ed594e44de67",
       "step_turns": 8,
@@ -862,7 +862,7 @@
         "max_ms": 106.119015,
         "mean_ms": 101.79918
       },
-      "rows_per_sec": 5892588.355596046,
+      "rows_per_sec": 5896590.953750885,
       "speedup_vs_1vcpu": 3.8033976530526274,
       "result_digest": "0x84f6dce2a1f6dd6c",
       "step_turns": 9,
@@ -2055,7 +2055,7 @@
           "max_ms": 350.082669,
           "mean_ms": 349.68282039999997
         },
-        "rows_per_sec": 1715726.9720021358,
+        "rows_per_sec": 1715491.9403872725,
         "speedup_vs_1vcpu": 1.0,
         "result_digest": "0x8b52ed594e44de67",
         "step_turns": 0,
@@ -2101,7 +2101,7 @@
           "max_ms": 383.192119,
           "mean_ms": 382.0157108
         },
-        "rows_per_sec": 1570512.8218551392,
+        "rows_per_sec": 1570453.356538073,
         "speedup_vs_1vcpu": 1.0,
         "result_digest": "0x84f6dce2a1f6dd6c",
         "step_turns": 0,
@@ -2147,7 +2147,7 @@
           "max_ms": 182.844121,
           "mean_ms": 182.5066304
         },
-        "rows_per_sec": 3287181.034031357,
+        "rows_per_sec": 3286136.7420648835,
         "speedup_vs_1vcpu": 1.9155652467379343,
         "result_digest": "0x8b52ed594e44de67",
         "step_turns": 0,
@@ -2193,7 +2193,7 @@
           "max_ms": 202.494259,
           "mean_ms": 202.25795340000002
         },
-        "rows_per_sec": 2966198.5480011203,
+        "rows_per_sec": 2964536.7586697806,
         "speedup_vs_1vcpu": 1.8876948788882482,
         "result_digest": "0x84f6dce2a1f6dd6c",
         "step_turns": 0,
@@ -2239,7 +2239,7 @@
           "max_ms": 128.741999,
           "mean_ms": 108.16267640000001
         },
-        "rows_per_sec": 5546144.477592374,
+        "rows_per_sec": 6202229.459603779,
         "speedup_vs_1vcpu": 3.6154232576596215,
         "result_digest": "0x8b52ed594e44de67",
         "step_turns": 0,
@@ -2285,7 +2285,7 @@
           "max_ms": 138.902953,
           "mean_ms": 118.44142620000001
         },
-        "rows_per_sec": 5064939.343164349,
+        "rows_per_sec": 5651656.0002021035,
         "speedup_vs_1vcpu": 3.5987417115403444,
         "result_digest": "0x84f6dce2a1f6dd6c",
         "step_turns": 0,
@@ -2331,7 +2331,7 @@
           "max_ms": 91.372683,
           "mean_ms": 88.21821179999999
         },
-        "rows_per_sec": 6799746.284240112,
+        "rows_per_sec": 6897025.795566178,
         "speedup_vs_1vcpu": 4.020436140323208,
         "result_digest": "0x8b52ed594e44de67",
         "step_turns": 0,
@@ -2377,7 +2377,7 @@
           "max_ms": 96.489584,
           "mean_ms": 94.8910982
         },
-        "rows_per_sec": 6321702.328232394,
+        "rows_per_sec": 6351085.4640166545,
         "speedup_vs_1vcpu": 4.044109579934973,
         "result_digest": "0x84f6dce2a1f6dd6c",
         "step_turns": 0,
@@ -2423,7 +2423,7 @@
           "max_ms": 88.017341,
           "mean_ms": 83.5933898
         },
-        "rows_per_sec": 7175603.831008961,
+        "rows_per_sec": 7215668.39097089,
         "speedup_vs_1vcpu": 4.206180292133551,
         "result_digest": "0x8b52ed594e44de67",
         "step_turns": 0,
@@ -2469,7 +2469,7 @@
           "max_ms": 102.238971,
           "mean_ms": 93.8917568
         },
-        "rows_per_sec": 6389050.618831623,
+        "rows_per_sec": 6524613.932069026,
         "speedup_vs_1vcpu": 4.1546053595962675,
         "result_digest": "0x84f6dce2a1f6dd6c",
         "step_turns": 0,
@@ -2515,7 +2515,7 @@
           "max_ms": 82.457916,
           "mean_ms": 80.6455822
         },
-        "rows_per_sec": 7438086.0965457475,
+        "rows_per_sec": 7395599.647791962,
         "speedup_vs_1vcpu": 4.311066390741774,
         "result_digest": "0x8b52ed594e44de67",
         "step_turns": 0,
@@ -2561,7 +2561,7 @@
           "max_ms": 88.429188,
           "mean_ms": 87.4476284
         },
-        "rows_per_sec": 6859430.034136045,
+        "rows_per_sec": 6868890.072195126,
         "speedup_vs_1vcpu": 4.373826222599181,
         "result_digest": "0x84f6dce2a1f6dd6c",
         "step_turns": 0,

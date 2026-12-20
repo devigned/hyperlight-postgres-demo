@@ -723,8 +723,7 @@ async fn bench_cold_boot_native(
 ) -> Result<ColdBootCell> {
     let iters = cfg.boot_iterations.max(1);
     let mut samples_ns = Vec::with_capacity(iters);
-
-    let cpu_before = ProcessCpuSample::capture_tree(None);
+    let mut total_srv = ProcessCpuSample::default();
     let wall_t0 = Instant::now();
 
     for i in 0..iters {
@@ -755,18 +754,27 @@ async fn bench_cold_boot_native(
             drop(client);
         }
 
+        // Sample the live `postmaster` process tree before shutdown rather than
+        // `getrusage(RUSAGE_CHILDREN)` so prior child processes in the same
+        // benchmark invocation never contaminate Native cold-boot RSS.
+        if let Some(pid) = server.postmaster_pid() {
+            let live = ProcessCpuSample::capture_pid_tree_only(pid);
+            total_srv.user_cpu_ms += live.user_cpu_ms;
+            total_srv.sys_cpu_ms += live.sys_cpu_ms;
+            total_srv.max_rss_kb = total_srv.max_rss_kb.max(live.max_rss_kb);
+        }
+
         server.shutdown().await?;
     }
 
     let wall_ms = wall_t0.elapsed().as_secs_f64() * 1_000.0;
-    let cpu_after = ProcessCpuSample::capture_tree(None);
 
     Ok(ColdBootCell {
         vcpus,
         iterations: iters,
         latency: LatencyStats::from_nanos(&samples_ns),
         step_turns_mean: 0.0,
-        process_cpu: cpu_after.delta_since(cpu_before, wall_ms, vcpus),
+        process_cpu: total_srv.delta_since(ProcessCpuSample::default(), wall_ms, vcpus),
         smp_exits: None,
     })
 }
@@ -914,7 +922,7 @@ async fn run_parallel_query_cell(
     let (steps_after, smp_after) = server.sync_telemetry().await;
 
     let latency = LatencyStats::from_nanos(&samples_ns);
-    let total_rows = (rows_scanned as f64) * (iters as f64);
+    let rows_per_sec = crate::report::median_rows_per_sec(rows_scanned, latency.p50_ms);
     let (process_cpu, server_cpu, client_cpu) =
         cpu_after.delta_since(cpu_before, batch_wall_ms, vcpus);
 
@@ -926,7 +934,7 @@ async fn run_parallel_query_cell(
         rows_scanned,
         iterations: iters,
         latency,
-        rows_per_sec: total_rows / batch_wall_s,
+        rows_per_sec,
         speedup_vs_1vcpu: 1.0,
         result_digest: digest_hex,
         step_turns: steps_after.saturating_sub(steps_before),
