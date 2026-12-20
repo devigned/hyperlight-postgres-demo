@@ -506,6 +506,7 @@ async fn run_native_suite(
             memory_mb: cfg.memory_mb,
             host_port: 0,
             parallel_workers_per_gather: Some(vcpus.saturating_sub(1)),
+            pin_cpus: true,
         };
         let server = TargetServer::Native(
             NativePostgresServer::start(nat_cfg)
@@ -734,6 +735,7 @@ async fn bench_cold_boot_native(
             memory_mb: cfg.memory_mb,
             host_port: 0,
             parallel_workers_per_gather: Some(vcpus.saturating_sub(1)),
+            pin_cpus: true,
         };
         let server = NativePostgresServer::start(nat_cfg)
             .await
