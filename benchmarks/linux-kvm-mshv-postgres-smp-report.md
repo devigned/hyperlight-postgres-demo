@@ -81,7 +81,7 @@ sustained `8`-client OLTP:
   (`+45.74` to `+83.53 ms` over a local Linux `postmaster` fork).
 - **Demand-paged VM footprint (`278.8–279.2 MiB` cold -> `318.5–324.0 MiB` active across `2..=8`v):**
   Out of the `768 MiB` guest RAM ceiling, a freshly booted micro-VM faults
-  **`278.8–279.2 MiB` (`36.3%–36.4%` — ~`3.6` warm sandboxes per GiB of host
+  **`278.8–279.2 MiB` (`36.3%–36.4%` — ~`3.7` warm sandboxes per GiB of host
   RAM)**, growing by only `~40–45 MiB` to **`318.5–324.0 MiB` (`41.5%–42.2%` of
   ceiling)** across `2..=8` vCPUs after scanning `600,000` rows and sustaining
   `8` OLTP backends (`1`v uses `407.7–408.0 MiB` because the uniprocessor kernel

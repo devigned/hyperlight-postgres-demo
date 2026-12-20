@@ -383,7 +383,10 @@ fn capture_live_process_tree(root_pid: u32) -> ProcessCpuSample {
     let mut sys_ticks = root_ri
         .ri_system_time
         .saturating_add(root_ri.ri_child_system_time);
-    let mut rss_bytes = root_ri.ri_resident_size;
+    // Do not sum `cri.ri_resident_size` across forked child processes: in a
+    // multi-process PostgreSQL cluster, every backend maps the same `MAP_SHARED`
+    // `shared_buffers` region, so summing per-PID RSS multiplies shared pages.
+    let rss_bytes = root_ri.ri_resident_size;
 
     let mut child_pids = [0 as libc::pid_t; 128];
     let buf_bytes = std::mem::size_of_val(&child_pids) as libc::c_int;
@@ -403,7 +406,6 @@ fn capture_live_process_tree(root_pid: u32) -> ProcessCpuSample {
             if unsafe { proc_pid_rusage(cpid, RUSAGE_INFO_V4, &raw mut cri) } == 0 {
                 user_ticks = user_ticks.saturating_add(cri.ri_user_time);
                 sys_ticks = sys_ticks.saturating_add(cri.ri_system_time);
-                rss_bytes = rss_bytes.saturating_add(cri.ri_resident_size);
             }
         }
     }
@@ -413,6 +415,17 @@ fn capture_live_process_tree(root_pid: u32) -> ProcessCpuSample {
         sys_cpu_ms: ticks_to_ms(sys_ticks),
         max_rss_kb: rss_bytes / 1024,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_pss_kb(pid: u32) -> Option<u64> {
+    let txt = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?;
+    for line in txt.lines() {
+        if let Some(rest) = line.strip_prefix("Pss:") {
+            return rest.split_whitespace().next()?.parse::<u64>().ok();
+        }
+    }
+    None
 }
 
 #[cfg(target_os = "linux")]
@@ -448,19 +461,33 @@ fn capture_live_process_tree(root_pid: u32) -> ProcessCpuSample {
         (utime + cutime, stime + cstime, rss_pages * page_kb)
     };
 
-    let (mut u, mut s, mut rss_kb) = read_stat(root_pid, true);
+    let (mut u, mut s, root_rss_kb) = read_stat(root_pid, true);
+    let mut child_pids = Vec::new();
     if let Ok(children) =
         std::fs::read_to_string(format!("/proc/{root_pid}/task/{root_pid}/children"))
     {
         for tok in children.split_whitespace() {
             if let Ok(cpid) = tok.parse::<u32>() {
-                let (cu, cs, crss) = read_stat(cpid, false);
+                let (cu, cs, _) = read_stat(cpid, false);
                 u += cu;
                 s += cs;
-                rss_kb += crss;
+                child_pids.push(cpid);
             }
         }
     }
+
+    // Sum Proportional Set Size (`Pss`) from `/proc/<pid>/smaps_rollup` so
+    // `MAP_SHARED` regions (`shared_buffers`, DSM) are counted once across the
+    // `postmaster` tree; fall back to `root_pid` VmRSS if `smaps_rollup` is absent.
+    let rss_kb = if let Some(root_pss) = read_linux_pss_kb(root_pid) {
+        let child_pss: u64 = child_pids
+            .iter()
+            .filter_map(|&cpid| read_linux_pss_kb(cpid))
+            .sum();
+        root_pss.saturating_add(child_pss)
+    } else {
+        root_rss_kb
+    };
 
     ProcessCpuSample {
         user_cpu_ms: ticks_to_ms(u),

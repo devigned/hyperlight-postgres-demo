@@ -65,7 +65,7 @@ the end of sustained `8`-client OLTP:
   Although each micro-VM is provisioned with a `768 MiB` guest RAM ceiling,
   Hyperlight faults host pages only on first touch and multi-vCPU sandboxes
   borrow the read-only initrd in place. A freshly booted sandbox consumes
-  **`170.4 MiB` (`22.2%` of ceiling — ~`5.8` warm sandboxes per GiB of host
+  **`170.4 MiB` (`22.2%` of ceiling — ~`6.0` warm sandboxes per GiB of host
   RAM)**, rising to **`336.4–372.8 MiB` (`43.8%–48.5%` of ceiling)** across
   `2..=8` vCPUs after scanning `600,000` rows and sustaining `8` OLTP backends
   (`1`v uses `387.9 MiB` because the uniprocessor kernel extracts the rootfs
@@ -115,7 +115,7 @@ analytical shard scans (`16` queries total):
 | vCPUs (`N`) | Clients | Txns | HL TPS | Native TPS | % of Native | HL p50 (ms) | Native p50 (ms) | HL Server CPU % | Native Server CPU % |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 1 | 4 | 16 | 11.5 | 51.9 | 22.1% | 262.276 | 76.599 | 100.0% | 396.7% |
-| 2 | 4 | 16 | 22.4 | 59.0 | 38.0% | 124.961 | 41.266 | 199.8% | 465.0% |
+| 2 | 4 | 16 | 22.4 | 59.0 | 38.0% | 124.960 | 41.266 | 199.8% | 465.0% |
 | 4 | 4 | 16 | 43.3 | 92.6 | 46.7% | 82.318 | 42.583 | 397.2% | 747.3% |
 | 6 | 4 | 16 | 61.3 | 95.4 | 64.3% | 57.463 | 41.669 | 566.4% | 767.8% |
 | 7 | 4 | 16 | 66.3 | 93.0 | 71.2% | 59.226 | 41.862 | 620.4% | 763.0% |

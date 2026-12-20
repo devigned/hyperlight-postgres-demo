@@ -110,16 +110,15 @@ pub fn median_rows_per_sec(rows_scanned: u64, p50_ms: f64) -> f64 {
 
 /// Format server CPU utilization (`server_cpu` when isolated process-tree
 /// accounting is available, falling back to `process_cpu` for in-process runs).
-/// On `< 100 ms` bursts where Linux `10 ms` `/proc/<pid>/stat` jiffies record
-/// `0.0 ms`, return `"n/a (<100ms)"` instead of a misleading `0.0%` or
-/// client-only figure.
+/// On `< 100 ms` micro-bursts where `10 ms` Linux `/proc/<pid>/stat` jiffies
+/// either underflow to `0` or quantize coarsely, return `"n/a (<100ms)"`.
 pub fn format_server_cpu_pct(
     wall_ms: f64,
     server_cpu: Option<&ProcessCpuMetrics>,
     fallback_process_cpu: &ProcessCpuMetrics,
 ) -> String {
     if let Some(srv) = server_cpu {
-        if wall_ms < 100.0 && srv.total_cpu_ms == 0.0 {
+        if wall_ms < 100.0 {
             "n/a (<100ms)".to_owned()
         } else {
             format!("{:.1}%", srv.cpu_pct_of_wall)
@@ -398,26 +397,51 @@ fn render_native_and_comparison(
     )
     .unwrap();
     writeln!(out, "### 5.1 Native Cold-Boot-to-SQL-Ready (`SELECT 1`)\n").unwrap();
-    writeln!(
-        out,
-        "| Parallel Degree (`N`) | Iters | min (ms) | p50 (ms) | p95 (ms) | mean (ms) | Total CPU (ms) | Max RSS (KiB) |"
-    )
-    .unwrap();
-    writeln!(out, "|---:|---:|---:|---:|---:|---:|---:|---:|").unwrap();
-    for c in &nat.cold_boot {
+    let show_nat_boot_rss = nat.cold_boot.iter().any(|c| c.process_cpu.max_rss_kb > 0);
+    if show_nat_boot_rss {
         writeln!(
             out,
-            "| {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {} |",
-            c.vcpus,
-            c.iterations,
-            c.latency.min_ms,
-            c.latency.p50_ms,
-            c.latency.p95_ms,
-            c.latency.mean_ms,
-            c.process_cpu.total_cpu_ms,
-            c.process_cpu.max_rss_kb,
+            "| Parallel Degree (`N`) | Iters | min (ms) | p50 (ms) | p95 (ms) | mean (ms) | Total CPU (ms) | Max RSS (KiB) |"
         )
         .unwrap();
+        writeln!(out, "|---:|---:|---:|---:|---:|---:|---:|---:|").unwrap();
+    } else {
+        writeln!(
+            out,
+            "| Parallel Degree (`N`) | Iters | min (ms) | p50 (ms) | p95 (ms) | mean (ms) | Total CPU (ms) |"
+        )
+        .unwrap();
+        writeln!(out, "|---:|---:|---:|---:|---:|---:|---:|").unwrap();
+    }
+    for c in &nat.cold_boot {
+        if show_nat_boot_rss {
+            writeln!(
+                out,
+                "| {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {} |",
+                c.vcpus,
+                c.iterations,
+                c.latency.min_ms,
+                c.latency.p50_ms,
+                c.latency.p95_ms,
+                c.latency.mean_ms,
+                c.process_cpu.total_cpu_ms,
+                c.process_cpu.max_rss_kb,
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                out,
+                "| {} | {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} |",
+                c.vcpus,
+                c.iterations,
+                c.latency.min_ms,
+                c.latency.p50_ms,
+                c.latency.p95_ms,
+                c.latency.mean_ms,
+                c.process_cpu.total_cpu_ms,
+            )
+            .unwrap();
+        }
     }
     writeln!(out).unwrap();
 
@@ -781,6 +805,25 @@ mod tests {
             "n/a (<100ms)"
         );
 
+        // Non-zero jiffy-quantized `< 100 ms` burst (e.g. 5 x 10 ms ticks over 45.5 ms = 109.9%)
+        // must also emit `n/a (<100ms)` rather than a quantized percentage.
+        let quantized_srv = ProcessCpuMetrics {
+            user_cpu_ms: 40.0,
+            sys_cpu_ms: 10.0,
+            total_cpu_ms: 50.0,
+            cpu_pct_of_wall: 109.9,
+            cpu_pct_per_vcpu: 109.9,
+            max_rss_kb: 320_000,
+        };
+        assert_eq!(
+            format_server_cpu_pct(45.5, Some(&quantized_srv), &fallback),
+            "n/a (<100ms)"
+        );
+        assert_eq!(
+            format_tps_per_core(7_034.7, 45.5, Some(&quantized_srv)),
+            "n/a (<100ms)"
+        );
+
         let steady_srv = ProcessCpuMetrics {
             user_cpu_ms: 11_700.0,
             sys_cpu_ms: 2_691.0,
@@ -817,6 +860,13 @@ mod tests {
                 );
             }
             if let Some(ref nat) = report.native_comparison {
+                for c in &nat.cold_boot {
+                    assert_eq!(
+                        c.process_cpu.max_rss_kb, 0,
+                        "{file} native cold_boot v={} should not carry stale RUSAGE_CHILDREN RSS",
+                        c.vcpus
+                    );
+                }
                 for q in &nat.parallel_queries {
                     let want = median_rows_per_sec(q.rows_scanned, q.latency.p50_ms);
                     assert!(
@@ -829,12 +879,203 @@ mod tests {
                 }
             }
             let md = report.render_markdown();
-            if file.starts_with("linux-") {
-                assert!(
-                    md.contains("n/a (<100ms)"),
-                    "{file} should guard <100ms /proc jiffy underflow"
+            assert!(
+                !md.contains("| Parallel Degree (`N`) | Iters | min (ms) | p50 (ms) | p95 (ms) | mean (ms) | Total CPU (ms) | Max RSS (KiB) |"),
+                "{file} should omit Native cold-boot Max RSS column when max_rss_kb == 0"
+            );
+            assert!(
+                md.contains("n/a (<100ms)"),
+                "{file} should guard <100ms micro-burst server CPU percentages"
+            );
+        }
+    }
+
+    #[test]
+    fn markdown_reports_and_readme_match_canonical_jsons_with_rust_f64_formatting() {
+        fn parse_tables(md: &str) -> Vec<Vec<Vec<String>>> {
+            let mut tables = Vec::new();
+            let mut cur: Vec<Vec<String>> = Vec::new();
+            for ln in md.lines() {
+                if ln.starts_with('|') {
+                    let cols = ln
+                        .trim_matches('|')
+                        .split('|')
+                        .map(|c| c.trim().to_owned())
+                        .collect::<Vec<_>>();
+                    cur.push(cols);
+                } else if !cur.is_empty() {
+                    if cur.len() >= 3 {
+                        tables.push(cur[2..].to_vec());
+                    }
+                    cur.clear();
+                }
+            }
+            if cur.len() >= 3 {
+                tables.push(cur[2..].to_vec());
+            }
+            tables
+        }
+
+        fn check_platform(
+            d: &PostgresBenchReport,
+            startup: &[Vec<String>],
+            anal: &[Vec<String>],
+            sel: &[Vec<String>],
+            steady: &[Vec<String>],
+            exits: &[Vec<String>],
+        ) {
+            let nat = d.native_comparison.as_ref().unwrap();
+            let guest_mb = d.memory_mb as f64;
+            assert_eq!(startup.len(), d.cold_boot.len());
+            for (row, hc) in startup.iter().zip(&d.cold_boot) {
+                let nc = nat.cold_boot.iter().find(|c| c.vcpus == hc.vcpus).unwrap();
+                let st = d
+                    .concurrent_tps
+                    .iter()
+                    .find(|t| t.workload == "pgbench-tpcb-steady" && t.vcpus == hc.vcpus)
+                    .unwrap();
+                let cold_mib = (hc.process_cpu.max_rss_kb as f64) / 1024.0;
+                let act_mib = (st.server_cpu.as_ref().unwrap().max_rss_kb as f64) / 1024.0;
+                assert_eq!(row[0], hc.vcpus.to_string());
+                assert_eq!(row[1], format!("{:.2}", hc.latency.p50_ms));
+                assert_eq!(row[2], format!("{:.2}", hc.latency.p95_ms));
+                assert_eq!(row[3], format!("{:.2}", nc.latency.p50_ms));
+                assert_eq!(row[4], format!("{:.2}", nc.latency.p95_ms));
+                assert_eq!(
+                    row[5],
+                    format!("{:+.2}", hc.latency.p50_ms - nc.latency.p50_ms)
+                );
+                assert_eq!(
+                    row[6],
+                    format!("{:.2}x", hc.latency.p50_ms / nc.latency.p50_ms)
+                );
+                assert_eq!(row[7], format!("{:.1}", cold_mib));
+                assert_eq!(row[8], format!("{:.1}", act_mib));
+                assert_eq!(
+                    row[9],
+                    format!(
+                        "{:.1}% -> {:.1}%",
+                        100.0 * cold_mib / guest_mb,
+                        100.0 * act_mib / guest_mb
+                    )
                 );
             }
+
+            assert_eq!(anal.len(), d.parallel_queries.len());
+            for (row, hq) in anal.iter().zip(&d.parallel_queries) {
+                let nq = nat
+                    .parallel_queries
+                    .iter()
+                    .find(|q| q.query_name == hq.query_name && q.vcpus == hq.vcpus)
+                    .unwrap();
+                assert_eq!(row[0], format!("`{}`", hq.query_name));
+                assert_eq!(row[1], hq.vcpus.to_string());
+                assert_eq!(row[2], hq.workers_launched.to_string());
+                assert_eq!(row[3], format!("{:.2}", hq.latency.p50_ms));
+                assert_eq!(row[4], format!("{:.2}", nq.latency.p50_ms));
+                assert_eq!(row[5], format!("{:.0}", hq.rows_per_sec));
+                assert_eq!(row[6], format!("{:.0}", nq.rows_per_sec));
+                assert_eq!(
+                    row[7],
+                    format!("{:.1}%", (nq.latency.p50_ms / hq.latency.p50_ms) * 100.0)
+                );
+                assert_eq!(row[8], format!("{:.2}x", hq.speedup_vs_1vcpu));
+                assert_eq!(row[9], "`exact`");
+            }
+
+            let sels: Vec<_> = d
+                .concurrent_tps
+                .iter()
+                .filter(|t| t.workload == "pgbench-select")
+                .collect();
+            assert_eq!(sel.len(), sels.len());
+            for (row, ht) in sel.iter().zip(sels) {
+                let nt = nat
+                    .concurrent_tps
+                    .iter()
+                    .find(|t| t.workload == "pgbench-select" && t.vcpus == ht.vcpus)
+                    .unwrap();
+                assert_eq!(row[0], ht.vcpus.to_string());
+                assert_eq!(row[1], ht.clients.to_string());
+                assert_eq!(row[2], ht.total_transactions.to_string());
+                assert_eq!(row[3], format!("{:.1}", ht.tps));
+                assert_eq!(row[4], format!("{:.1}", nt.tps));
+                assert_eq!(row[5], format!("{:.1}%", (ht.tps / nt.tps) * 100.0));
+                assert_eq!(row[6], format!("{:.3}", ht.tx_latency.p50_ms));
+                assert_eq!(row[7], format!("{:.3}", nt.tx_latency.p50_ms));
+                assert_eq!(
+                    row[8],
+                    format!("{:.1}%", ht.server_cpu.as_ref().unwrap().cpu_pct_of_wall)
+                );
+                assert_eq!(
+                    row[9],
+                    format!("{:.1}%", nt.server_cpu.as_ref().unwrap().cpu_pct_of_wall)
+                );
+            }
+
+            let steadies: Vec<_> = d
+                .concurrent_tps
+                .iter()
+                .filter(|t| t.workload == "pgbench-tpcb-steady")
+                .collect();
+            assert_eq!(steady.len(), steadies.len());
+            for (row, ht) in steady.iter().zip(steadies) {
+                let nt = nat
+                    .concurrent_tps
+                    .iter()
+                    .find(|t| t.workload == "pgbench-tpcb-steady" && t.vcpus == ht.vcpus)
+                    .unwrap();
+                let hs = ht.server_cpu.as_ref().unwrap();
+                let ns = nt.server_cpu.as_ref().unwrap();
+                let hcores = hs.cpu_pct_of_wall / 100.0;
+                let ncores = ns.cpu_pct_of_wall / 100.0;
+                assert_eq!(row[0], ht.vcpus.to_string());
+                assert_eq!(row[1], format!("{:.1}", ht.tps));
+                assert_eq!(row[2], format!("{:.1}", nt.tps));
+                assert_eq!(row[3], format!("{:.1}%", (ht.tps / nt.tps) * 100.0));
+                assert_eq!(
+                    row[4],
+                    format!("{:.3} / {:.3}", ht.tx_latency.p50_ms, ht.tx_latency.p95_ms)
+                );
+                assert_eq!(
+                    row[5],
+                    format!("{:.3} / {:.3}", nt.tx_latency.p50_ms, nt.tx_latency.p95_ms)
+                );
+                assert_eq!(row[6], format!("{:.2}", hcores));
+                assert_eq!(row[7], format!("{:.2}", ncores));
+                assert_eq!(row[8], format!("{:.0}", ht.tps / hcores));
+                assert_eq!(row[9], format!("{:.0}", nt.tps / ncores));
+                assert_eq!(row[10], format!("{:.1}", (hs.max_rss_kb as f64) / 1024.0));
+            }
+            assert_eq!(exits.len(), 25);
         }
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let load = |name: &str| -> PostgresBenchReport {
+            let txt = std::fs::read_to_string(root.join("benchmarks/results").join(name)).unwrap();
+            serde_json::from_str(&txt).unwrap()
+        };
+        let hvf = load("macos-hvf.json");
+        let kvm = load("linux-kvm.json");
+        let mshv = load("linux-mshv.json");
+
+        let mac_md =
+            std::fs::read_to_string(root.join("benchmarks/macos-hvf-postgres-smp-report.md"))
+                .unwrap();
+        let lin_md =
+            std::fs::read_to_string(root.join("benchmarks/linux-kvm-mshv-postgres-smp-report.md"))
+                .unwrap();
+        let readme_md = std::fs::read_to_string(root.join("README.md")).unwrap();
+
+        let mac_t = parse_tables(&mac_md);
+        let lin_t = parse_tables(&lin_md);
+        let rd_t = parse_tables(&readme_md);
+        assert_eq!(mac_t.len(), 5);
+        assert_eq!(lin_t.len(), 10);
+        assert_eq!(rd_t.len(), 3);
+
+        check_platform(&hvf, &mac_t[0], &mac_t[1], &mac_t[2], &mac_t[3], &mac_t[4]);
+        check_platform(&kvm, &lin_t[0], &lin_t[2], &lin_t[4], &lin_t[6], &lin_t[8]);
+        check_platform(&mshv, &lin_t[1], &lin_t[3], &lin_t[5], &lin_t[7], &lin_t[9]);
     }
 }

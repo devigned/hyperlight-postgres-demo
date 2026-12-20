@@ -325,13 +325,19 @@ impl TargetServer {
                 }
             }
             Self::Native(s) => {
-                let combined = ProcessCpuSample::capture_tree(s.postmaster_pid());
-                let split = s.postmaster_pid().map(|pid| {
+                if let Some(pid) = s.postmaster_pid() {
                     let srv = ProcessCpuSample::capture_pid_tree_only(pid);
                     let cli = ProcessCpuSample::capture();
-                    (srv, cli)
-                });
-                CpuSnapshot { combined, split }
+                    CpuSnapshot {
+                        combined: srv.combine(cli),
+                        split: Some((srv, cli)),
+                    }
+                } else {
+                    CpuSnapshot {
+                        combined: ProcessCpuSample::capture(),
+                        split: None,
+                    }
+                }
             }
         }
     }
